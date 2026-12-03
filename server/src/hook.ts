@@ -40,6 +40,20 @@ export interface Rules { allow: string[]; deny: string[] }
 
 const DELAI_REPLI_MS = 10 * 60_000;
 const NON_TEXT = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".pdf", ".ipynb"]);
+/** Files whose outline says nothing (measured on 30 days: 19 of 20 redirected .txt reads were repeated at once). */
+const UNSTRUCTURED = /\.txt$|[\\/]tool-results[\\/]/i;
+/** Retries of one tool within the retry window after which the hook stops redirecting it for that session:
+ *  an agent that repeats its calls does not have the token-eco tools, and each refusal costs it a turn. */
+const GIVE_UP_AFTER = 2;
+
+/** Retries are kept in the state as `<session>|fb|<tool>|<ms>` (pruned with the rest after the window). */
+function gaveUp(state: State, session: string | undefined, tool: string, now: number): boolean {
+  const prefix = `${session ?? "?"}|fb|${tool}|`;
+  let n = 0;
+  for (const [k, t] of Object.entries(state)) if (k.startsWith(prefix) && now - t < DELAI_REPLI_MS) n++;
+  return n >= GIVE_UP_AFTER;
+}
+
 const RETRY_HINT = "If these tools are not available to you, or you really need the whole output, repeat the exact same call: it will be allowed.";
 const COMPOUND = /&&|\|\||[;|<>`&]|\$\(|\n/;
 const WATCH_MODE = /\s(--watch|-w|--watchAll|serve|dev|start)\b/;
@@ -197,7 +211,7 @@ export function decide(e: HookInput, config: Config, state: State, now = Date.no
   }
   if (e.tool_name === "Read") {
     const f = String(ti.file_path ?? "");
-    if (!f || ti.offset != null || ti.limit != null || NON_TEXT.has(extname(f).toLowerCase())) return { action: "pass" };
+    if (!f || ti.offset != null || ti.limit != null || NON_TEXT.has(extname(f).toLowerCase()) || UNSTRUCTURED.test(f)) return { action: "pass" };
     file = isAbsolute(f) || !e.cwd ? f : join(e.cwd, f);
     let n: number;
     try { n = linesOf(file); } catch { return { action: "pass" }; }
@@ -213,6 +227,7 @@ export function decide(e: HookInput, config: Config, state: State, now = Date.no
   key = `${e.session_id ?? "?"}|${key}`;
   const prior = state[key];
   if (prior && now - prior < DELAI_REPLI_MS) return { action: "fallback", key };
+  if (gaveUp(state, e.session_id, "Grep", now)) return { action: "pass" };
   return { action: "refused", key, message, file };
 }
 
@@ -243,6 +258,7 @@ function redirectRead(e: HookInput, file: string, n: number, state: State, now: 
   const key = `${e.session_id ?? "?"}|Read|${file}`;
   const prior = state[key];
   if (prior && now - prior < DELAI_REPLI_MS) return { action: "fallback", key };
+  if (gaveUp(state, e.session_id, "Read", now)) return { action: "pass" };
   const message = `token-eco: ${file} has ${n === Infinity ? "many" : n} lines; ${what} is expensive. Its outline is below. `
     + `Next, read only what you need with the token-eco tool read (name = symbol, or start/end) or Read with offset/limit. ${RETRY_HINT}`;
   return { action: "refused", key, message, file };
@@ -288,10 +304,10 @@ async function main(): Promise<void> {
     return;
   }
 
-  if (d.action === "fallback") delete state[d.key];
+  const [, tool, ...rest] = d.key.split("|");
+  if (d.action === "fallback") { delete state[d.key]; state[`${e.session_id ?? "?"}|fb|${tool}|${now}`] = now; }
   else state[d.key] = now;
   writeFileSync(stateFile, JSON.stringify(state));
-  const [, tool, ...rest] = d.key.split("|");
   try { recordRedirect(e.session_id ?? "", tool, rest.join("|"), d.action); } catch { /* jamais bloquant */ }
 
   if (d.action === "fallback") {

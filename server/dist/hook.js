@@ -1045,6 +1045,14 @@ function guidanceOutput(event = "SessionStart") {
 // src/hook.ts
 var DELAI_REPLI_MS = 10 * 6e4;
 var NON_TEXT = /* @__PURE__ */ new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".pdf", ".ipynb"]);
+var UNSTRUCTURED = /\.txt$|[\\/]tool-results[\\/]/i;
+var GIVE_UP_AFTER = 2;
+function gaveUp(state, session, tool, now) {
+  const prefix = `${session ?? "?"}|fb|${tool}|`;
+  let n = 0;
+  for (const [k, t] of Object.entries(state)) if (k.startsWith(prefix) && now - t < DELAI_REPLI_MS) n++;
+  return n >= GIVE_UP_AFTER;
+}
 var RETRY_HINT = "If these tools are not available to you, or you really need the whole output, repeat the exact same call: it will be allowed.";
 var COMPOUND = /&&|\|\||[;|<>`&]|\$\(|\n/;
 var WATCH_MODE = /\s(--watch|-w|--watchAll|serve|dev|start)\b/;
@@ -1222,7 +1230,7 @@ function decide(e, config, state, now = Date.now(), linesOf = countLines, rules 
   }
   if (e.tool_name === "Read") {
     const f = String(ti.file_path ?? "");
-    if (!f || ti.offset != null || ti.limit != null || NON_TEXT.has(extname2(f).toLowerCase())) return { action: "pass" };
+    if (!f || ti.offset != null || ti.limit != null || NON_TEXT.has(extname2(f).toLowerCase()) || UNSTRUCTURED.test(f)) return { action: "pass" };
     file = isAbsolute2(f) || !e.cwd ? f : join4(e.cwd, f);
     let n;
     try {
@@ -1240,6 +1248,7 @@ function decide(e, config, state, now = Date.now(), linesOf = countLines, rules 
   key = `${e.session_id ?? "?"}|${key}`;
   const prior = state[key];
   if (prior && now - prior < DELAI_REPLI_MS) return { action: "fallback", key };
+  if (gaveUp(state, e.session_id, "Grep", now)) return { action: "pass" };
   return { action: "refused", key, message, file };
 }
 function catTargets(command, cwd) {
@@ -1272,6 +1281,7 @@ function redirectRead(e, file, n, state, now, what) {
   const key = `${e.session_id ?? "?"}|Read|${file}`;
   const prior = state[key];
   if (prior && now - prior < DELAI_REPLI_MS) return { action: "fallback", key };
+  if (gaveUp(state, e.session_id, "Read", now)) return { action: "pass" };
   const message = `token-eco: ${file} has ${n === Infinity ? "many" : n} lines; ${what} is expensive. Its outline is below. Next, read only what you need with the token-eco tool read (name = symbol, or start/end) or Read with offset/limit. ${RETRY_HINT}`;
   return { action: "refused", key, message, file };
 }
@@ -1317,10 +1327,12 @@ async function main() {
     process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput: input } }));
     return;
   }
-  if (d.action === "fallback") delete state[d.key];
-  else state[d.key] = now;
-  writeFileSync3(stateFile, JSON.stringify(state));
   const [, tool, ...rest] = d.key.split("|");
+  if (d.action === "fallback") {
+    delete state[d.key];
+    state[`${e.session_id ?? "?"}|fb|${tool}|${now}`] = now;
+  } else state[d.key] = now;
+  writeFileSync3(stateFile, JSON.stringify(state));
   try {
     recordRedirect(e.session_id ?? "", tool, rest.join("|"), d.action);
   } catch {

@@ -24061,7 +24061,7 @@ function summaryText(lang = uiLang(), days = 30) {
     ];
   } catch {
   }
-  const { refused, fallbacks } = s.redirections.total;
+  const { refused, fallbacks } = s.redirections.total, week = s.redirections.week;
   return [
     ...real,
     L(
@@ -24079,8 +24079,8 @@ function summaryText(lang = uiLang(), days = 30) {
     ...s.byProject.slice(0, 8).map((o) => `  ${(o.key.split(/[\\/]/).filter(Boolean).pop() ?? o.key).padEnd(16)} ${formatTokens(o.saved).padStart(8)} tokens  ${formatUsd(o.dollars).padStart(9)}`),
     "",
     L(
-      `Hook (total): ${refused} built-in Read/Grep redirected, ${fallbacks} allowed on retry`,
-      `Hook (total) : ${refused} Read/Grep natifs redirig\xE9s, ${fallbacks} autoris\xE9s \xE0 la relance`
+      `Hook: ${week.refused} built-in Read/Grep redirected, ${week.fallbacks} allowed on retry (7 days) \xB7 ${refused} / ${fallbacks} (total)`,
+      `Hook : ${week.refused} Read/Grep natifs redirig\xE9s, ${week.fallbacks} autoris\xE9s \xE0 la relance (7 jours) \xB7 ${refused} / ${fallbacks} (total)`
     ),
     "",
     L(

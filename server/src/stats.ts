@@ -104,7 +104,7 @@ export function summaryText(lang: "en" | "fr" = uiLang(), days = 30): string {
       "",
     ];
   } catch { /* logs unreadable: estimates only */ }
-  const { refused, fallbacks } = s.redirections.total;
+  const { refused, fallbacks } = s.redirections.total, week = s.redirections.week;
   return [
     ...real,
     L("token-eco — ESTIMATED tokens avoided per call (vs the assumed built-in call; extra turns not counted)",
@@ -119,8 +119,8 @@ export function summaryText(lang: "en" | "fr" = uiLang(), days = 30): string {
     L("By project:", "Par projet :"),
     ...s.byProject.slice(0, 8).map((o) => `  ${(o.key.split(/[\\/]/).filter(Boolean).pop() ?? o.key).padEnd(16)} ${formatTokens(o.saved).padStart(8)} tokens  ${formatUsd(o.dollars).padStart(9)}`),
     "",
-    L(`Hook (total): ${refused} built-in Read/Grep redirected, ${fallbacks} allowed on retry`,
-      `Hook (total) : ${refused} Read/Grep natifs redirigés, ${fallbacks} autorisés à la relance`),
+    L(`Hook: ${week.refused} built-in Read/Grep redirected, ${week.fallbacks} allowed on retry (7 days) · ${refused} / ${fallbacks} (total)`,
+      `Hook : ${week.refused} Read/Grep natifs redirigés, ${week.fallbacks} autorisés à la relance (7 jours) · ${refused} / ${fallbacks} (total)`),
     "",
     L(`Pricing: ${s.pricing.label}, $${s.pricing.rate.toFixed(2)}/MTok avoided (${s.pricing.formula}; prices checked ${s.pricing.checked}).`,
       `Tarifs : ${s.pricing.label}, $${s.pricing.rate.toFixed(2)}/MTok évité (tokens économisés × (écriture cache 5 min + ${s.pricing.laterTurns} tours suivants × lecture cache) par MTok ; prix vérifiés le ${s.pricing.checked}).`),

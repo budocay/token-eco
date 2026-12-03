@@ -126,6 +126,15 @@ test("hook: full Read of a big file refused then allowed on the 2nd try; small f
   assert.equal(decide({ ...read, tool_input: { file_path: "/p/x.png" } }, cfg, {}, 0, lines(800)).action, "pass");
   assert.equal(decide({ tool_name: "Grep", tool_input: { pattern: "x" } }, cfg, {}, 0).action, "pass");
   assert.equal(decide({ tool_name: "Grep", tool_input: { pattern: "x", output_mode: "content" } }, cfg, {}, 0).action, "refused");
+  // two retries of a tool within the window: no more redirection of that tool for the session, until they expire
+  const grep = { tool_name: "Grep", session_id: "g", tool_input: { pattern: "x", output_mode: "content" } };
+  assert.equal(decide(grep, cfg, { "g|fb|Grep|1": 1 }, 10).action, "refused");
+  assert.equal(decide(grep, cfg, { "g|fb|Grep|1": 1, "g|fb|Grep|2": 2 }, 10).action, "pass");
+  assert.equal(decide({ ...grep, session_id: "other" }, cfg, { "g|fb|Grep|1": 1, "g|fb|Grep|2": 2 }, 10).action, "refused");
+  assert.equal(decide(grep, cfg, { "g|fb|Grep|1": 1, "g|fb|Grep|2": 2 }, 11 * 60_000).action, "refused");
+  // files without structure are read whole: no outline to offer
+  assert.equal(decide({ ...read, tool_input: { file_path: "/p/dump.txt" } }, cfg, {}, 0, lines(800)).action, "pass");
+  assert.equal(decide({ ...read, tool_input: { file_path: "/p/s/tool-results/b1.json" } }, cfg, {}, 0, lines(800)).action, "pass");
   assert.equal(decide(read, { ...cfg, hook: { mode: "off", lineThreshold: 300 } }, {}, 0, lines(800)).action, "pass");
 });
 
