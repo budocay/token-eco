@@ -23671,8 +23671,14 @@ async function* walkDir(folder) {
     } else if (e.isFile()) yield p;
   }
 }
+function compileRegex(pattern, ignoreCase) {
+  const m = /^\(\?([ims]+)\)/.exec(pattern);
+  const flags = new Set(m ? m[1] : "");
+  if (ignoreCase) flags.add("i");
+  return new RegExp(m ? pattern.slice(m[0].length) : pattern, [...flags].join(""));
+}
 async function searchCompact(args, cwd = process.cwd()) {
-  const regex = new RegExp(args.pattern ?? "", args.ignoreCase ? "i" : "");
+  const regex = compileRegex(args.pattern ?? "", args.ignoreCase);
   const root = absolutePath(args.filePath ?? ".", cwd);
   const max = args.maxResults ?? 50;
   const ctx = Math.min(Math.max(args.context ?? 0, 0), 3);

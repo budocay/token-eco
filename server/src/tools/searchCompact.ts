@@ -94,8 +94,16 @@ async function* walkDir(folder: string): AsyncGenerator<string> {
   }
 }
 
+/** JavaScript regex; a leading inline flag group such as `(?i)` (ripgrep/PCRE habit) becomes a regex flag. */
+export function compileRegex(pattern: string, ignoreCase?: boolean): RegExp {
+  const m = /^\(\?([ims]+)\)/.exec(pattern);
+  const flags = new Set(m ? m[1] : "");
+  if (ignoreCase) flags.add("i");
+  return new RegExp(m ? pattern.slice(m[0].length) : pattern, [...flags].join(""));
+}
+
 export async function searchCompact(args: SearchArgs, cwd: string = process.cwd()): Promise<ToolResult> {
-  const regex = new RegExp(args.pattern ?? "", args.ignoreCase ? "i" : "");
+  const regex = compileRegex(args.pattern ?? "", args.ignoreCase);
   const root = absolutePath(args.filePath ?? ".", cwd);
   const max = args.maxResults ?? 50;
   const ctx = Math.min(Math.max(args.context ?? 0, 0), 3);

@@ -169,6 +169,15 @@ test("search queries: several searches in one call, isolated error, cap", async 
   assert.match(cap.text, /not run: def/);
 });
 
+test("leading (?i) is accepted in search and read patterns (case-insensitive)", async () => {
+  const s = await searchCompact({ pattern: "(?i)EXPORT ASYNC FUNCTION LOAD" }, dir);
+  assert.match(s.text, /^1 match\(es\) in 1 file\(s\)/);
+  const sensitive = await searchCompact({ pattern: "EXPORT ASYNC FUNCTION LOAD" }, dir);
+  assert.match(sensitive.text, /No matches/);
+  const r = await readMany([{ file: "src/b.py", pattern: "(?i)SELF\\.P", context: 0 }], dir, 300);
+  assert.match(r.text, /2 match\(es\)[\s\S]*8: +self\.p = p/);
+});
+
 test("read target with pattern: matching lines of one file with context", async () => {
   const r = await readMany([{ file: "src/b.py", pattern: "self\\.p", context: 0 }, { file: "src/a.ts", name: "double" }], dir, 300);
   assert.match(r.text, /=== src\/b\.py \/self\\\.p\/ ===\n2 match\(es\)[\s\S]*8: +self\.p = p/);
