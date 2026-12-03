@@ -230,7 +230,9 @@ const FR = {
   "Suggested from the role only (read-only → Haiku, the rest → Sonnet): answer quality is not measured. A model forced at launch overrides the agent's own model and CLAUDE_CODE_SUBAGENT_MODEL.":
     "Suggéré d'après le rôle seulement (lecture seule → Haiku, le reste → Sonnet) : la qualité des réponses n'est pas mesurée. Un modèle forcé au lancement passe avant le modèle de l'agent et CLAUDE_CODE_SUBAGENT_MODEL.",
   "Subagent model": "Modèle des sous-agents", "{0} saved": "{0} économisés", "with {0}": "avec {0}", "No subagent.": "Aucun sous-agent.",
-  "Cache expired during long commands": "Cache expiré pendant les longues commandes", "{0} rewrites": "{0} réécritures",
+  "Cache expired during long commands": "Cache expiré pendant les longues commandes", "{0} rewrites": "{0} réécritures", "{0} after > 1 h": "dont {0} après > 1 h",
+  "Cost per turn {0} vs the {1} days before ({2} → {3}, same projects and models). Tasks differ: a trend, not a proof.":
+    "Coût par tour {0} par rapport aux {1} jours d'avant ({2} → {3}, mêmes projets et modèles). Les tâches diffèrent : une tendance, pas une preuve.",
   "Context rewritten after >5 min without a reply (tests, builds). A 1-hour cache avoids most of it, but its writes cost 2× input instead of 1.25×.":
     "Contexte réécrit après plus de 5 min sans réponse (tests, builds). Un cache d'1 heure en évite l'essentiel, mais ses écritures coûtent 2× l'entrée au lieu de 1,25×.",
   "Starting context": "Contexte de départ", "per 10K tokens less": "par tranche de 10K tokens en moins",
@@ -481,7 +483,7 @@ function renderSessions(s) {
     ${lever(t("Subagent model"), `${t("{0} saved", usd(L.subagents.saving))}<br><small>${t("with {0}", esc(label(L.subagents.cheaperModel)))}</small>`,
       L.subagents.byModel.filter((x) => x.turnsCost >= 1).map((x) => `${esc(label(x.model))} ${usd(x.turnsCost)}`).join(" · ") || t("No subagent."),
       set(L.subagents.setting, "CLAUDE_CODE_SUBAGENT_MODEL=claude-sonnet-5-5"))}
-    ${lever(t("Cache expired during long commands"), `${usd(L.rebuilds.cost)}<br><small>${t("{0} rewrites", nf.format(L.rebuilds.count))}</small>`,
+    ${lever(t("Cache expired during long commands"), `${usd(L.rebuilds.cost)}<br><small>${t("{0} rewrites", nf.format(L.rebuilds.count))}${L.rebuilds.overHour ? ` · ${t("{0} after > 1 h", nf.format(L.rebuilds.overHour.count))}` : ""}</small>`,
       t("Context rewritten after >5 min without a reply (tests, builds). A 1-hour cache avoids most of it, but its writes cost 2× input instead of 1.25×."),
       set(L.rebuilds.setting, "CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL=1h"))}
     ${lever(t("Starting context"), `${usd(L.start.per10k)}<br><small>${t("per 10K tokens less")}</small>`,
@@ -505,7 +507,11 @@ function renderSessions(s) {
   const verdict = nW < 3 || nO < 3 ? t("Not enough comparable sessions ({0} with / {1} without, same project and model; 3 of each needed).", nW, nO)
     : t("Cost per turn {0} with token-eco (median, {1} vs {2} sessions). Tasks still differ: a trend, not a proof.",
       `${cmp.delta <= 0 ? "−" : "+"}${Math.abs(Math.round(cmp.delta * 100))}%`, nW, nO);
-  $("verdict").innerHTML = `<span class="${cmp.delta == null ? "" : cmp.delta <= 0 ? "good" : "bad"}">${esc(verdict)}</span>`;
+  const tr = s.trend, perTurn = (x) => `$${x.toFixed(3)}`;
+  const trendText = !tr || tr.delta == null ? "" : t("Cost per turn {0} vs the {1} days before ({2} → {3}, same projects and models). Tasks differ: a trend, not a proof.",
+    `${tr.delta <= 0 ? "−" : "+"}${Math.abs(Math.round(tr.delta * 100))}%`, tr.days, perTurn(tr.previous.costPerTurn), perTurn(tr.current.costPerTurn));
+  $("verdict").innerHTML = `<span class="${cmp.delta == null ? "" : cmp.delta <= 0 ? "good" : "bad"}">${esc(verdict)}</span>`
+    + (trendText ? `<br><span class="${tr.delta <= 0 ? "good" : "bad"}">${esc(trendText)}</span>` : "");
   $("groups").innerHTML = cmp.groups.length ? `<table><tr><th>${t("Project")}</th><th>${t("Model")}</th>${["Sessions", "$ / turn", "Tokens / turn", "Peak context", "$ / session"].map((h) => `<th class="n">${t(h)}</th>`).join("")}</tr>
     ${cmp.groups.flatMap((g) => [["with", g.with], ["without", g.without]].map(([w, x], i) => `<tr><td>${i ? "" : esc(g.project)}</td><td>${i ? "" : esc(label(g.model))}</td>
       <td class="n">${t(w)} · ${x.sessions}</td><td class="n">${usd(x.costPerTurn)}</td><td class="n">${tok(x.tokensPerTurn)}</td>

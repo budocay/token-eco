@@ -10,7 +10,7 @@ import { readConfig, saveAutoModel, type Config } from "./config.ts";
 import { callsInWindow } from "./db.ts";
 import { modelTier, PRICES, savedTokenRate } from "./pricing.ts";
 import { shortName } from "./project.ts";
-import { listSessions, modelKey, type AgentUse, type RawTokens, type SessionTotals } from "./sessions.ts";
+import { listSessionsMulti, modelKey, type AgentUse, type RawTokens, type SessionTotals } from "./sessions.ts";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -144,6 +144,7 @@ export function levers(list: SessionTotals[], env = claudeEnv()) {
     compaction: { over200k: sum((s) => s.levers.over200k), over300k: sum((s) => s.levers.over300k),
       peakMedian: median(list.map((s) => s.peakContext)), setting: env.CLAUDE_CODE_AUTO_COMPACT_WINDOW ?? null },
     rebuilds: { count: sum((s) => s.levers.rebuilds), cost: sum((s) => s.levers.rebuildCost),
+      overHour: { count: sum((s) => s.levers.rebuildsLong), cost: sum((s) => s.levers.rebuildLongCost) },
       setting: env.CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL ?? env.CLAUDE_CODE_PROMPT_CACHE_TTL ?? (env.ENABLE_PROMPT_CACHING_1H ? "1h" : null) },
     subagents: { byModel: Object.entries(subModels).map(([model, v]) => ({ model, ...v })).sort((a, b) => b.turnsCost - a.turnsCost),
       cheaperModel: CHEAP_SUB, saving: Object.values(subModels).reduce((a, v) => a + v.cheaper, 0), setting: env.CLAUDE_CODE_SUBAGENT_MODEL ?? null },
@@ -161,8 +162,9 @@ const ROLE_MODEL = { "read-only": "claude-haiku-5.5", work: "claude-sonnet-5.5",
 export function agentModels(list: SessionTotals[]) {
   const by: Record<string, AgentUse> = {};
   for (const s of list) for (const [k, a] of Object.entries(s.agents ?? {})) {
-    const b = (by[k] ??= { launches: 0, turns: 0, cost: 0, edits: 0, bash: 0, byModel: {}, forced: {} });
+    const b = (by[k] ??= { launches: 0, turns: 0, cost: 0, edits: 0, bash: 0, eco: 0, native: 0, byModel: {}, forced: {} });
     b.launches += a.launches; b.turns += a.turns; b.cost += a.cost; b.edits += a.edits; b.bash += a.bash;
+    b.eco += a.eco; b.native += a.native;
     for (const [m, n] of Object.entries(a.forced)) b.forced[m] = (b.forced[m] ?? 0) + n;
     for (const [m, r] of Object.entries(a.byModel)) {
       const x = (b.byModel[m] ??= { input: 0, write5m: 0, write1h: 0, read: 0, output: 0, cost: 0 });
@@ -175,7 +177,7 @@ export function agentModels(list: SessionTotals[]) {
     const target = ROLE_MODEL[role];
     const saving = Object.entries(a.byModel).reduce((sum, [m, r]) =>
       sum + (modelTier(m) > modelTier(target) ? Math.max(0, (r.cost ?? 0) - priceRaw(r, target)) : 0), 0);
-    return { agent, role, launches: a.launches, turns: a.turns, cost: a.cost, forced: a.forced,
+    return { agent, role, launches: a.launches, turns: a.turns, cost: a.cost, eco: a.eco, native: a.native, forced: a.forced,
       models: Object.entries(a.byModel).map(([model, r]) => ({ model, cost: r.cost ?? 0 })).sort((x, y) => y.cost - x.cost),
       suggested: saving >= 0.01 ? target : null, saving };
   }).sort((x, y) => y.cost - x.cost);
@@ -198,11 +200,45 @@ export function modelsText(days = 30): string {
   ].join("\n");
 }
 
+const TREND_MIN_TURNS = 50;
+
+/** Cost per turn of the period vs the same number of days before it, inside the (project, model) pairs active in
+ *  both (at least 50 turns each). wide = the sessions over twice the period: previous = wide − current.
+ *  Means, not medians; the tasks differ, so this is a trend and not a proof. */
+export function trend(current: SessionTotals[], wide: SessionTotals[], days: number) {
+  const by = (l: SessionTotals[]) => {
+    const m = new Map<string, { cost: number; turns: number }>();
+    for (const s of l) {
+      const k = `${s.project}|${modelKey(s.model)}`, x = m.get(k) ?? { cost: 0, turns: 0 };
+      x.cost += s.cost; x.turns += s.turns + s.subagentTurns; m.set(k, x);
+    }
+    return m;
+  };
+  const cur = by(current), all = by(wide);
+  const now = { cost: 0, turns: 0 }, before = { cost: 0, turns: 0 };
+  let pairs = 0;
+  for (const [k, c] of cur) {
+    const a = all.get(k);
+    if (!a || c.turns < TREND_MIN_TURNS || a.turns - c.turns < TREND_MIN_TURNS) continue;
+    pairs++; now.cost += c.cost; now.turns += c.turns; before.cost += a.cost - c.cost; before.turns += a.turns - c.turns;
+  }
+  const per = (x: { cost: number; turns: number }) => (x.turns ? x.cost / x.turns : 0);
+  return { days, pairs, current: { ...now, costPerTurn: per(now) }, previous: { ...before, costPerTurn: per(before) },
+    delta: pairs && per(before) ? per(now) / per(before) - 1 : null };
+}
+
+const TREND_MAX_DAYS = 90;
+const RECENT_DAYS = 7;
+
 /** Everything the "Real sessions" part of the dashboard shows. */
 export function insights(f: Filters = {}) {
   const cfg = readConfig();
   const days = f.days && f.days > 0 ? Math.min(f.days, 365) : 30;
-  const scanned = listSessions({ project: f.project, days }).filter((s) => s.turns >= 2);
+  const keep = (s: SessionTotals) => s.turns >= 2 && (f.includeBench || !isBench(s.project, cfg)) && (!f.model || modelKey(s.model) === f.model);
+  // One scan of the logs for the three periods: the one asked, the last 7 days (warning), twice the period (trend).
+  const withTrend = days <= TREND_MAX_DAYS;
+  const [inPeriod, inWeek, inWide] = listSessionsMulti({ project: f.project }, [days, Math.min(days, RECENT_DAYS), ...(withTrend ? [days * 2] : [])]);
+  const scanned = inPeriod.filter((s) => s.turns >= 2);
   const real = scanned.filter((s) => f.includeBench || !isBench(s.project, cfg));
   const auto = dominantModel(real);
   if (auto) try { saveAutoModel(auto); } catch { /* read-only data dir */ }
@@ -214,6 +250,11 @@ export function insights(f: Filters = {}) {
   const main = total((r) => r.main), sub = total((r) => r.sub);
   const bash = rows.reduce((a, r) => ({ total: a.total + r.bash.total, compacted: a.compacted + r.bash.compacted }), { total: 0, compacted: 0 });
   const avoidedUsd = rows.reduce((a, r) => a + r.avoidedUsd, 0), cost = rows.reduce((a, r) => a + r.cost, 0);
+  // A resumed session carries weeks of history: the subagent warning only looks at the last 7 days of turns.
+  const recentDays = Math.min(days, RECENT_DAYS);
+  const recentList = inWeek.filter(keep);
+  const tools = (names: string[]) => recentList.reduce((a, s) => a + names.reduce((n, k) => n + (s.tools["sub:" + k] ?? 0), 0), 0);
+  const recentSub = { eco: tools(ECO_FILE), native: tools(NATIVE_FILE), days: recentDays };
   return {
     filters: { project: f.project ?? "", model: f.model ?? "", days, includeBench: !!f.includeBench },
     excluded: scanned.length - real.length, excludePatterns: cfg.excludeProjects, autoModel: auto ?? null,
@@ -225,8 +266,9 @@ export function insights(f: Filters = {}) {
     levers: levers(list),
     agentModels: agentModels(list),
     compare: compare(rows),
+    trend: withTrend ? trend(list, inWide.filter(keep), days) : null,
     agents: agentShare(rows),
-    diagnosis: diagnose(rows, installedPlugin()),
+    diagnosis: diagnose(rows, installedPlugin(), recentSub),
     sessions: rows.slice(0, 40),
   };
 }
@@ -251,9 +293,10 @@ export function agentShare(rows: SessionRow[]): { agent: string; sessions: numbe
 export type Diagnosis =
   | { code: "other-agent"; agent: string; sessions: number; latest: boolean; installed: boolean }
   | { code: "no-agent"; sessions: number }
-  | { code: "sub-native"; native: number; eco: number };
+  | { code: "sub-native"; native: number; eco: number; days?: number };
 /** installed(plugin): is that plugin still installed? An agent of a removed plugin is history, not a conflict. */
-export function diagnose(rows: SessionRow[], installed: (plugin: string) => boolean = () => true): Diagnosis[] {
+export function diagnose(rows: SessionRow[], installed: (plugin: string) => boolean = () => true,
+  recentSub?: Coverage & { days: number }): Diagnosis[] {
   const out: Diagnosis[] = [];
   const recent = rows.slice(0, 10);
   const others = new Map<string, number>();
@@ -264,7 +307,8 @@ export function diagnose(rows: SessionRow[], installed: (plugin: string) => bool
   // Old sessions without agent are history: only worth a warning when the latest one has none.
   const none = recent.filter((r) => !r.agent).length;
   if (none && recent[0] && !recent[0].agent) out.push({ code: "no-agent", sessions: none });
-  const sub = recent.reduce((a, r) => ({ eco: a.eco + r.sub.eco, native: a.native + r.sub.native }), { eco: 0, native: 0 });
+  // recentSub: subagent calls of the last days; without it, those of the last 10 sessions.
+  const sub = recentSub ?? recent.reduce((a, r) => ({ eco: a.eco + r.sub.eco, native: a.native + r.sub.native }), { eco: 0, native: 0 });
   if (sub.native > 50 && sub.native > 4 * sub.eco) out.push({ code: "sub-native", ...sub });
   return out;
 }

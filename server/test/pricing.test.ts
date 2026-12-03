@@ -81,6 +81,7 @@ test("sessions: subagent usage by type, model forced at launch, role-based sugge
   const backend = rows.find((r) => r.agent === "backend")!, scout = rows.find((r) => r.agent === "scout")!;
   assert.deepEqual([backend.role, backend.suggested, backend.forced.opus, backend.launches], ["work", "claude-sonnet-5.5", 1, 1]);
   assert.deepEqual([scout.role, scout.suggested], ["read-only", "claude-haiku-5.5"]);
+  assert.deepEqual([scout.native, scout.eco, backend.native], [1, 0, 0]);
   assert.ok(Math.abs(backend.saving - (0.75 - 0.2)) < 1e-9); // Opus 5: 0.50 + 0.25; Sonnet 5.5: 0.10 + 0.10
   await rm(root, { recursive: true, force: true });
 });

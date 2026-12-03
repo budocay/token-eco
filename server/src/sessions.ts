@@ -26,11 +26,13 @@ export interface SessionTotals {
 /** One subagent type: what it ran on, what it did, and how often its launch carried an explicit `model`. */
 export interface AgentUse {
   launches: number; turns: number; cost: number; edits: number; bash: number;
+  /** File reads / searches / edits done with the token-eco tools vs the built-in ones. */
+  eco: number; native: number;
   byModel: Record<string, RawTokens>; forced: Record<string, number>;
 }
 
 const agentUse = (t: SessionTotals, type: string): AgentUse =>
-  (t.agents[type] ??= { launches: 0, turns: 0, cost: 0, edits: 0, bash: 0, byModel: {}, forced: {} });
+  (t.agents[type] ??= { launches: 0, turns: 0, cost: 0, edits: 0, bash: 0, eco: 0, native: 0, byModel: {}, forced: {} });
 
 function agentType(log: string): string {
   try { return String(JSON.parse(readFileSync(log.replace(/\.jsonl$/, ".meta.json"), "utf8")).agentType ?? "?"); } catch { return "?"; }
@@ -47,6 +49,8 @@ export interface Levers {
   over200k: number; over300k: number;
   /** Cache rewrites (>60% of a >50K context) after more than 5 min without a model reply: count, cost. */
   rebuilds: number; rebuildCost: number;
+  /** Of which after more than 1 hour: a 1-hour cache does not avoid those. */
+  rebuildsLong: number; rebuildLongCost: number;
   /** Subagent usage by model (PRICES key), to price the switch to a cheaper model. */
   subByModel: Record<string, RawTokens>;
   /** Context of the first turn: main thread, and each subagent. */
@@ -54,6 +58,9 @@ export interface Levers {
 }
 
 export const REBUILD_GAP_MS = 5 * 60_000;
+export const REBUILD_LONG_GAP_MS = 60 * 60_000;
+const ECO_FILE_TOOL = /^mcp__plugin_token-eco_token-eco__(read|search|edit)$/;
+const NATIVE_FILE_TOOL = /^(Read|Grep|Glob|Edit|MultiEdit)$/;
 
 export const projectsDir = () => join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), "projects");
 export const encodeProject = (dir: string) => resolve(dir).replace(/[^a-zA-Z0-9]/g, "-");
@@ -70,26 +77,41 @@ export function emptyTotals(id = "", project = ""): SessionTotals {
   return { id, project, start: "", end: "", model: "", turns: 0, subagentTurns: 0, input: 0, write5m: 0, write1h: 0,
     cacheRead: 0, output: 0, tokens: 0, cost: 0, peakContext: 0, ecoCalls: 0, tools: {}, unpriced: [],
     costSub: 0, costKind: { input: 0, write: 0, read: 0, output: 0 },
-    levers: { over200k: 0, over300k: 0, rebuilds: 0, rebuildCost: 0, subByModel: {}, startMain: 0, startSubs: [] }, agents: {} };
+    levers: { over200k: 0, over300k: 0, rebuilds: 0, rebuildCost: 0, rebuildsLong: 0, rebuildLongCost: 0, subByModel: {}, startMain: 0, startSubs: [] }, agents: {} };
 }
 
 /** Adds one log file (main or subagent) to t. cold: the first main turn pays its prefix as a 1h cache write.
  *  since (ms): turns before it are ignored, so a session resumed for months only counts its turns of the period. */
-export function addLog(t: SessionTotals, file: string, isSub: boolean, opts: { cold?: boolean; model?: string; since?: number; agent?: string } = {}): void {
-  const seenMsg = new Set<string>(), seenTool = new Set<string>();
-  const use = () => agentUse(t, opts.agent ?? "?");
-  let prevReply = 0, skipped = false;
+export function addLog(t: SessionTotals, file: string, isSub: boolean, opts: LogOptions = {}): void {
+  addLogs([{ t, opts }], file, isSub);
+}
+
+export interface LogOptions { cold?: boolean; model?: string; since?: number; agent?: string }
+
+/** One read of the file for several totals: the same log counted over several periods (`since`) at once. */
+export function addLogs(targets: { t: SessionTotals; opts?: LogOptions }[], file: string, isSub: boolean): void {
+  const readers = targets.map((x) => lineReader(x.t, isSub, x.opts ?? {}));
   for (const line of readFileSync(file, "utf8").split("\n")) {
     if (!line.trim()) continue;
     let o: any;
     try { o = JSON.parse(line); } catch { continue; }
+    for (const r of readers) r(o);
+  }
+}
+
+/** The function that adds one parsed log line to t (it keeps what it has seen: message ids, last reply…). */
+function lineReader(t: SessionTotals, isSub: boolean, opts: LogOptions): (o: any) => void {
+  const seenMsg = new Set<string>(), seenTool = new Set<string>();
+  const use = () => agentUse(t, opts.agent ?? "?");
+  let prevReply = 0, skipped = false;
+  return (o) => {
     if (!isSub && o.cwd && !t.project) t.project = o.cwd;
     // Main-thread agent (settings "agent", set by a plugin or the user); the last one wins (it can change on resume).
     if (!isSub && typeof o.agentSetting === "string") t.agent = o.agentSetting;
-    if (opts.since && o.timestamp && Date.parse(o.timestamp) < opts.since) { skipped = true; continue; }
+    if (opts.since && o.timestamp && Date.parse(o.timestamp) < opts.since) { skipped = true; return; }
     if (o.timestamp) { if (!t.start || o.timestamp < t.start) t.start = o.timestamp; if (o.timestamp > t.end) t.end = o.timestamp; }
     const m = o.message;
-    if (o.type !== "assistant" || !m) continue;
+    if (o.type !== "assistant" || !m) return;
     for (const c of Array.isArray(m.content) ? m.content : []) {
       if (c?.type === "tool_use" && !seenTool.has(c.id)) {
         seenTool.add(c.id);
@@ -102,10 +124,12 @@ export function addLog(t: SessionTotals, file: string, isSub: boolean, opts: { c
         }
         if (isSub && (/^(Edit|Write|MultiEdit|NotebookEdit)$/.test(c.name) || /__edit$/.test(c.name))) use().edits++;
         else if (isSub && c.name === "Bash") use().bash++;
+        if (isSub && ECO_FILE_TOOL.test(c.name)) use().eco++;
+        else if (isSub && NATIVE_FILE_TOOL.test(c.name)) use().native++;
       }
     }
     const u = m.usage;
-    if (!u || !m.id || seenMsg.has(m.id) || m.model === "<synthetic>") continue;
+    if (!u || !m.id || seenMsg.has(m.id) || m.model === "<synthetic>") return;
     seenMsg.add(m.id);
     let w1h = u.cache_creation?.ephemeral_1h_input_tokens ?? 0;
     const w5m = u.cache_creation ? (u.cache_creation.ephemeral_5m_input_tokens ?? 0) : (u.cache_creation_input_tokens ?? 0);
@@ -121,7 +145,7 @@ export function addLog(t: SessionTotals, file: string, isSub: boolean, opts: { c
     const gap = prevReply && ts ? ts - prevReply : 0;
     if (ts) prevReply = ts;
     const p = priceFor(m.model, opts.model, ctx);
-    if (!p) { if (!t.unpriced.includes(m.model)) t.unpriced.push(m.model); continue; }
+    if (!p) { if (!t.unpriced.includes(m.model)) t.unpriced.push(m.model); return; }
     if (!isSub) {
       lv.over200k += Math.max(0, Math.min(read, ctx - 200_000)) * p.cacheRead / 1e6;
       lv.over300k += Math.max(0, Math.min(read, ctx - 300_000)) * p.cacheRead / 1e6;
@@ -130,8 +154,10 @@ export function addLog(t: SessionTotals, file: string, isSub: boolean, opts: { c
       r.input += inp; r.write5m += w5m; r.write1h += w1h; r.read += read; r.output += out;
     }
     if (gap > REBUILD_GAP_MS && ctx > 50_000 && w5m + w1h > 0.6 * ctx) {
+      const cost = (w5m * p.cacheWrite5m + w1h * 2 * p.input) / 1e6;
       lv.rebuilds++;
-      lv.rebuildCost += (w5m * p.cacheWrite5m + w1h * 2 * p.input) / 1e6;
+      lv.rebuildCost += cost;
+      if (gap > REBUILD_LONG_GAP_MS) { lv.rebuildsLong++; lv.rebuildLongCost += cost; }
     }
     const k = { input: inp * p.input / 1e6, write: (w5m * p.cacheWrite5m + w1h * 2 * p.input) / 1e6,
       read: read * p.cacheRead / 1e6, output: out * p.output / 1e6 };
@@ -144,7 +170,7 @@ export function addLog(t: SessionTotals, file: string, isSub: boolean, opts: { c
       x.input += inp; x.write5m += w5m; x.write1h += w1h; x.read += read; x.output += out; x.cost = (x.cost ?? 0) + c;
     }
     for (const key of ["input", "write", "read", "output"] as const) t.costKind[key] += k[key];
-  }
+  };
 }
 
 export function subagentLogs(mainLog: string): string[] {
@@ -154,10 +180,19 @@ export function subagentLogs(mainLog: string): string[] {
 
 /** One session (main log + its subagents). */
 export function sessionTotals(mainLog: string, opts: { cold?: boolean; model?: string; since?: number } = {}): SessionTotals {
-  const t = emptyTotals(mainLog.split(/[\\/]/).pop()!.replace(/\.jsonl$/, ""));
-  addLog(t, mainLog, false, opts);
-  for (const f of subagentLogs(mainLog)) addLog(t, f, true, { ...opts, agent: agentType(f) });
-  return t;
+  return sessionTotalsMulti(mainLog, [opts])[0];
+}
+
+/** The same session under several options (periods), each log file read once. */
+export function sessionTotalsMulti(mainLog: string, optsList: LogOptions[]): SessionTotals[] {
+  const id = mainLog.split(/[\\/]/).pop()!.replace(/\.jsonl$/, "");
+  const ts = optsList.map(() => emptyTotals(id));
+  addLogs(ts.map((t, i) => ({ t, opts: optsList[i] })), mainLog, false);
+  for (const f of subagentLogs(mainLog)) {
+    const agent = agentType(f);
+    addLogs(ts.map((t, i) => ({ t, opts: { ...optsList[i], agent } })), f, true);
+  }
+  return ts;
 }
 
 // Parsed sessions, by file + mtime + size (the dashboard polls; logs only grow).
@@ -190,6 +225,36 @@ export function listSessions(scope: { project?: string; days?: number | null } =
     }
   }
   return out.sort((a, b) => b.end.localeCompare(a.end));
+}
+
+const cacheMulti = new Map<string, { key: string; ts: SessionTotals[] }>();
+
+/** listSessions for several periods at once (one list per entry of daysList, same order): each log is read once. */
+export function listSessionsMulti(scope: { project?: string }, daysList: number[], root = projectsDir()): SessionTotals[][] {
+  const out: SessionTotals[][] = daysList.map(() => []);
+  if (!existsSync(root)) return out;
+  const now = Date.now(), sinces = daysList.map((d) => now - d * 86_400_000), oldest = Math.min(...sinces);
+  const want = scope.project ? projectRoot(scope.project) : "";
+  for (const d of readdirSync(root)) {
+    const dir = join(root, d);
+    let files: string[];
+    try { files = readdirSync(dir).filter((f) => f.endsWith(".jsonl")); } catch { continue; }
+    for (const f of files) {
+      const path = join(dir, f);
+      const st = statSync(path);
+      if (st.mtimeMs < oldest) continue;
+      const key = `${st.mtimeMs}|${st.size}|${daysList.join(",")}`;
+      let hit = cacheMulti.get(path);
+      if (!hit || hit.key !== key) {
+        const ts = sessionTotalsMulti(path, sinces.map((since) => ({ since })));
+        for (const t of ts) if (t.project) { t.workdir = t.project; t.project = projectRoot(t.project); }
+        hit = { key, ts }; cacheMulti.set(path, hit);
+      }
+      hit.ts.forEach((t, i) => { if (st.mtimeMs >= sinces[i] && t.turns && (!want || t.project === want)) out[i].push(t); });
+    }
+  }
+  for (const l of out) l.sort((a, b) => b.end.localeCompare(a.end));
+  return out;
 }
 
 export interface SessionGroup { sessions: number; turns: number; tokens: number; cost: number; tokensPerTurn: number; costPerSession: number }

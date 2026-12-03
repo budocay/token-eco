@@ -399,6 +399,14 @@ test("sessions: real usage from Claude Code logs (dedup by message id, subagents
   const lv = levers([s1], { CLAUDE_CODE_SUBAGENT_MODEL: "x" });
   assert.equal(lv.subagents.setting, "x"); assert.equal(lv.rebuilds.setting, null);
   assert.equal(lv.subagents.saving, 0); // already the cheaper model
+  assert.equal(lv.rebuilds.overHour.count, 0);
+  // trend: previous period = twice the period minus the period, same project and model, enough turns on both sides
+  const { trend } = await import("../src/insights.ts");
+  const tot = (cost: number, turns: number) => ({ ...s1, cost, turns, subagentTurns: 0 });
+  const tr = trend([tot(10, 100)], [tot(40, 200)], 7);
+  assert.equal(tr.pairs, 1);
+  assert.ok(Math.abs(tr.delta! - (0.1 / 0.3 - 1)) < 1e-9);
+  assert.equal(trend([tot(10, 10)], [tot(40, 200)], 7).delta, null);
   await rm(root, { recursive: true, force: true });
 });
 

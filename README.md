@@ -116,8 +116,9 @@ The tools only save tokens when the agents call them. Measured on real sessions,
 
 ## Usage
 
-- `/eco-stats`: terminal summary: per-call estimates (today, 7 days, total, per tool, per project) and the **real
-  sessions** of the last 30 days from the Claude Code logs (tokens per turn and per session, with vs without token-eco).
+- `/eco-stats [days]`: terminal summary: per-call estimates (today, 7 days, total, per tool, per project) and the **real
+  sessions** of the last 30 days (or the given number of days) from the Claude Code logs: tool coverage, where the cost
+  goes, cost per turn against the same number of days before, and the levers.
 - `/eco-dashboard`: starts the dashboard on `http://127.0.0.1:4777` and opens the browser.
 - `/eco-statusline`: savings in the Claude Code status line.
 - Outside Claude Code: `node server/dist/cli.js <stats [days]|models [days]|statusline|dashboard|serve|stop>`.

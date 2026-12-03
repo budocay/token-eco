@@ -7663,14 +7663,12 @@ function emptyTotals(id = "", project = "") {
     unpriced: [],
     costSub: 0,
     costKind: { input: 0, write: 0, read: 0, output: 0 },
-    levers: { over200k: 0, over300k: 0, rebuilds: 0, rebuildCost: 0, subByModel: {}, startMain: 0, startSubs: [] },
+    levers: { over200k: 0, over300k: 0, rebuilds: 0, rebuildCost: 0, rebuildsLong: 0, rebuildLongCost: 0, subByModel: {}, startMain: 0, startSubs: [] },
     agents: {}
   };
 }
-function addLog(t, file, isSub, opts = {}) {
-  const seenMsg = /* @__PURE__ */ new Set(), seenTool = /* @__PURE__ */ new Set();
-  const use = () => agentUse(t, opts.agent ?? "?");
-  let prevReply = 0, skipped = false;
+function addLogs(targets, file, isSub) {
+  const readers = targets.map((x) => lineReader(x.t, isSub, x.opts ?? {}));
   for (const line of readFileSync3(file, "utf8").split("\n")) {
     if (!line.trim()) continue;
     let o;
@@ -7679,18 +7677,26 @@ function addLog(t, file, isSub, opts = {}) {
     } catch {
       continue;
     }
+    for (const r of readers) r(o);
+  }
+}
+function lineReader(t, isSub, opts) {
+  const seenMsg = /* @__PURE__ */ new Set(), seenTool = /* @__PURE__ */ new Set();
+  const use = () => agentUse(t, opts.agent ?? "?");
+  let prevReply = 0, skipped = false;
+  return (o) => {
     if (!isSub && o.cwd && !t.project) t.project = o.cwd;
     if (!isSub && typeof o.agentSetting === "string") t.agent = o.agentSetting;
     if (opts.since && o.timestamp && Date.parse(o.timestamp) < opts.since) {
       skipped = true;
-      continue;
+      return;
     }
     if (o.timestamp) {
       if (!t.start || o.timestamp < t.start) t.start = o.timestamp;
       if (o.timestamp > t.end) t.end = o.timestamp;
     }
     const m = o.message;
-    if (o.type !== "assistant" || !m) continue;
+    if (o.type !== "assistant" || !m) return;
     for (const c2 of Array.isArray(m.content) ? m.content : []) {
       if (c2?.type === "tool_use" && !seenTool.has(c2.id)) {
         seenTool.add(c2.id);
@@ -7703,10 +7709,12 @@ function addLog(t, file, isSub, opts = {}) {
         }
         if (isSub && (/^(Edit|Write|MultiEdit|NotebookEdit)$/.test(c2.name) || /__edit$/.test(c2.name))) use().edits++;
         else if (isSub && c2.name === "Bash") use().bash++;
+        if (isSub && ECO_FILE_TOOL.test(c2.name)) use().eco++;
+        else if (isSub && NATIVE_FILE_TOOL.test(c2.name)) use().native++;
       }
     }
     const u = m.usage;
-    if (!u || !m.id || seenMsg.has(m.id) || m.model === "<synthetic>") continue;
+    if (!u || !m.id || seenMsg.has(m.id) || m.model === "<synthetic>") return;
     seenMsg.add(m.id);
     let w1h = u.cache_creation?.ephemeral_1h_input_tokens ?? 0;
     const w5m = u.cache_creation ? u.cache_creation.ephemeral_5m_input_tokens ?? 0 : u.cache_creation_input_tokens ?? 0;
@@ -7739,7 +7747,7 @@ function addLog(t, file, isSub, opts = {}) {
     const p = priceFor(m.model, opts.model, ctx);
     if (!p) {
       if (!t.unpriced.includes(m.model)) t.unpriced.push(m.model);
-      continue;
+      return;
     }
     if (!isSub) {
       lv.over200k += Math.max(0, Math.min(read3, ctx - 2e5)) * p.cacheRead / 1e6;
@@ -7753,8 +7761,13 @@ function addLog(t, file, isSub, opts = {}) {
       r.output += out;
     }
     if (gap > REBUILD_GAP_MS && ctx > 5e4 && w5m + w1h > 0.6 * ctx) {
+      const cost = (w5m * p.cacheWrite5m + w1h * 2 * p.input) / 1e6;
       lv.rebuilds++;
-      lv.rebuildCost += (w5m * p.cacheWrite5m + w1h * 2 * p.input) / 1e6;
+      lv.rebuildCost += cost;
+      if (gap > REBUILD_LONG_GAP_MS) {
+        lv.rebuildsLong++;
+        lv.rebuildLongCost += cost;
+      }
     }
     const k = {
       input: inp * p.input / 1e6,
@@ -7779,25 +7792,28 @@ function addLog(t, file, isSub, opts = {}) {
       x.cost = (x.cost ?? 0) + c;
     }
     for (const key of ["input", "write", "read", "output"]) t.costKind[key] += k[key];
-  }
+  };
 }
 function subagentLogs(mainLog) {
   const d = join5(mainLog.replace(/\.jsonl$/, ""), "subagents");
   return existsSync3(d) ? readdirSync(d).filter((f) => f.endsWith(".jsonl")).map((f) => join5(d, f)) : [];
 }
-function sessionTotals(mainLog, opts = {}) {
-  const t = emptyTotals(mainLog.split(/[\\/]/).pop().replace(/\.jsonl$/, ""));
-  addLog(t, mainLog, false, opts);
-  for (const f of subagentLogs(mainLog)) addLog(t, f, true, { ...opts, agent: agentType(f) });
-  return t;
+function sessionTotalsMulti(mainLog, optsList) {
+  const id = mainLog.split(/[\\/]/).pop().replace(/\.jsonl$/, "");
+  const ts = optsList.map(() => emptyTotals(id));
+  addLogs(ts.map((t, i) => ({ t, opts: optsList[i] })), mainLog, false);
+  for (const f of subagentLogs(mainLog)) {
+    const agent = agentType(f);
+    addLogs(ts.map((t, i) => ({ t, opts: { ...optsList[i], agent } })), f, true);
+  }
+  return ts;
 }
-function listSessions(scope = {}, root = projectsDir()) {
-  if (!existsSync3(root)) return [];
-  const since = scope.days ? Date.now() - scope.days * 864e5 : 0;
-  const dirs = readdirSync(root);
+function listSessionsMulti(scope, daysList, root = projectsDir()) {
+  const out = daysList.map(() => []);
+  if (!existsSync3(root)) return out;
+  const now = Date.now(), sinces = daysList.map((d) => now - d * 864e5), oldest = Math.min(...sinces);
   const want = scope.project ? projectRoot(scope.project) : "";
-  const out = [];
-  for (const d of dirs) {
+  for (const d of readdirSync(root)) {
     const dir = join5(root, d);
     let files;
     try {
@@ -7808,35 +7824,41 @@ function listSessions(scope = {}, root = projectsDir()) {
     for (const f of files) {
       const path = join5(dir, f);
       const st = statSync(path);
-      if (st.mtimeMs < since) continue;
-      const key = `${st.mtimeMs}|${st.size}|${scope.days ?? 0}`;
-      let hit = cache2.get(path);
+      if (st.mtimeMs < oldest) continue;
+      const key = `${st.mtimeMs}|${st.size}|${daysList.join(",")}`;
+      let hit = cacheMulti.get(path);
       if (!hit || hit.key !== key) {
-        const t = sessionTotals(path, { since });
-        if (t.project) {
+        const ts = sessionTotalsMulti(path, sinces.map((since) => ({ since })));
+        for (const t of ts) if (t.project) {
           t.workdir = t.project;
           t.project = projectRoot(t.project);
         }
-        hit = { key, t };
-        cache2.set(path, hit);
+        hit = { key, ts };
+        cacheMulti.set(path, hit);
       }
-      if (hit.t.turns && (!want || hit.t.project === want)) out.push(hit.t);
+      hit.ts.forEach((t, i) => {
+        if (st.mtimeMs >= sinces[i] && t.turns && (!want || t.project === want)) out[i].push(t);
+      });
     }
   }
-  return out.sort((a, b) => b.end.localeCompare(a.end));
+  for (const l of out) l.sort((a, b) => b.end.localeCompare(a.end));
+  return out;
 }
-var agentUse, REBUILD_GAP_MS, projectsDir, ECO_TOOL, modelKey, cache2;
+var agentUse, REBUILD_GAP_MS, REBUILD_LONG_GAP_MS, ECO_FILE_TOOL, NATIVE_FILE_TOOL, projectsDir, ECO_TOOL, modelKey, cacheMulti;
 var init_sessions = __esm({
   "src/sessions.ts"() {
     "use strict";
     init_pricing();
     init_project();
-    agentUse = (t, type) => t.agents[type] ??= { launches: 0, turns: 0, cost: 0, edits: 0, bash: 0, byModel: {}, forced: {} };
+    agentUse = (t, type) => t.agents[type] ??= { launches: 0, turns: 0, cost: 0, edits: 0, bash: 0, eco: 0, native: 0, byModel: {}, forced: {} };
     REBUILD_GAP_MS = 5 * 6e4;
+    REBUILD_LONG_GAP_MS = 60 * 6e4;
+    ECO_FILE_TOOL = /^mcp__plugin_token-eco_token-eco__(read|search|edit)$/;
+    NATIVE_FILE_TOOL = /^(Read|Grep|Glob|Edit|MultiEdit)$/;
     projectsDir = () => join5(process.env.CLAUDE_CONFIG_DIR ?? join5(homedir2(), ".claude"), "projects");
     ECO_TOOL = /^mcp__plugin_token-eco_token-eco__/;
     modelKey = (model) => model.replace(/-\d{8}$/, "").replace(/-(\d+)-(\d+)$/, "-$1.$2");
-    cache2 = /* @__PURE__ */ new Map();
+    cacheMulti = /* @__PURE__ */ new Map();
   }
 });
 
@@ -7856,7 +7878,8 @@ __export(insights_exports, {
   levers: () => levers,
   median: () => median,
   modelsText: () => modelsText,
-  sessionRow: () => sessionRow
+  sessionRow: () => sessionRow,
+  trend: () => trend
 });
 import { readFileSync as readFileSync4 } from "node:fs";
 import { homedir as homedir3 } from "node:os";
@@ -7982,6 +8005,7 @@ function levers(list, env = claudeEnv()) {
     rebuilds: {
       count: sum((s) => s.levers.rebuilds),
       cost: sum((s) => s.levers.rebuildCost),
+      overHour: { count: sum((s) => s.levers.rebuildsLong), cost: sum((s) => s.levers.rebuildLongCost) },
       setting: env.CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL ?? env.CLAUDE_CODE_PROMPT_CACHE_TTL ?? (env.ENABLE_PROMPT_CACHING_1H ? "1h" : null)
     },
     subagents: {
@@ -8002,12 +8026,14 @@ function levers(list, env = claudeEnv()) {
 function agentModels(list) {
   const by = {};
   for (const s of list) for (const [k, a] of Object.entries(s.agents ?? {})) {
-    const b = by[k] ??= { launches: 0, turns: 0, cost: 0, edits: 0, bash: 0, byModel: {}, forced: {} };
+    const b = by[k] ??= { launches: 0, turns: 0, cost: 0, edits: 0, bash: 0, eco: 0, native: 0, byModel: {}, forced: {} };
     b.launches += a.launches;
     b.turns += a.turns;
     b.cost += a.cost;
     b.edits += a.edits;
     b.bash += a.bash;
+    b.eco += a.eco;
+    b.native += a.native;
     for (const [m, n] of Object.entries(a.forced)) b.forced[m] = (b.forced[m] ?? 0) + n;
     for (const [m, r] of Object.entries(a.byModel)) {
       const x = b.byModel[m] ??= { input: 0, write5m: 0, write1h: 0, read: 0, output: 0, cost: 0 };
@@ -8029,6 +8055,8 @@ function agentModels(list) {
       launches: a.launches,
       turns: a.turns,
       cost: a.cost,
+      eco: a.eco,
+      native: a.native,
       forced: a.forced,
       models: Object.entries(a.byModel).map(([model, r]) => ({ model, cost: r.cost ?? 0 })).sort((x, y) => y.cost - x.cost),
       suggested: saving >= 0.01 ? target : null,
@@ -8060,10 +8088,45 @@ function modelsText(days = 30) {
     `An explicit model in the launch call overrides the agent's own "model:" and CLAUDE_CODE_SUBAGENT_MODEL. Cap in ~/.token-eco/config.json: "subagents": { "maxExplicitModel": "sonnet" } drops any explicit model above it (now: ${cap}).`
   ].join("\n");
 }
+function trend(current, wide, days) {
+  const by = (l) => {
+    const m = /* @__PURE__ */ new Map();
+    for (const s of l) {
+      const k = `${s.project}|${modelKey(s.model)}`, x = m.get(k) ?? { cost: 0, turns: 0 };
+      x.cost += s.cost;
+      x.turns += s.turns + s.subagentTurns;
+      m.set(k, x);
+    }
+    return m;
+  };
+  const cur = by(current), all = by(wide);
+  const now = { cost: 0, turns: 0 }, before = { cost: 0, turns: 0 };
+  let pairs = 0;
+  for (const [k, c] of cur) {
+    const a = all.get(k);
+    if (!a || c.turns < TREND_MIN_TURNS || a.turns - c.turns < TREND_MIN_TURNS) continue;
+    pairs++;
+    now.cost += c.cost;
+    now.turns += c.turns;
+    before.cost += a.cost - c.cost;
+    before.turns += a.turns - c.turns;
+  }
+  const per = (x) => x.turns ? x.cost / x.turns : 0;
+  return {
+    days,
+    pairs,
+    current: { ...now, costPerTurn: per(now) },
+    previous: { ...before, costPerTurn: per(before) },
+    delta: pairs && per(before) ? per(now) / per(before) - 1 : null
+  };
+}
 function insights(f = {}) {
   const cfg = readConfig();
   const days = f.days && f.days > 0 ? Math.min(f.days, 365) : 30;
-  const scanned = listSessions({ project: f.project, days }).filter((s) => s.turns >= 2);
+  const keep = (s) => s.turns >= 2 && (f.includeBench || !isBench(s.project, cfg)) && (!f.model || modelKey(s.model) === f.model);
+  const withTrend = days <= TREND_MAX_DAYS;
+  const [inPeriod, inWeek, inWide] = listSessionsMulti({ project: f.project }, [days, Math.min(days, RECENT_DAYS), ...withTrend ? [days * 2] : []]);
+  const scanned = inPeriod.filter((s) => s.turns >= 2);
   const real = scanned.filter((s) => f.includeBench || !isBench(s.project, cfg));
   const auto = dominantModel(real);
   if (auto) try {
@@ -8077,6 +8140,10 @@ function insights(f = {}) {
   const main = total((r) => r.main), sub = total((r) => r.sub);
   const bash = rows.reduce((a, r) => ({ total: a.total + r.bash.total, compacted: a.compacted + r.bash.compacted }), { total: 0, compacted: 0 });
   const avoidedUsd = rows.reduce((a, r) => a + r.avoidedUsd, 0), cost = rows.reduce((a, r) => a + r.cost, 0);
+  const recentDays = Math.min(days, RECENT_DAYS);
+  const recentList = inWeek.filter(keep);
+  const tools = (names) => recentList.reduce((a, s) => a + names.reduce((n, k) => n + (s.tools["sub:" + k] ?? 0), 0), 0);
+  const recentSub = { eco: tools(ECO_FILE), native: tools(NATIVE_FILE), days: recentDays };
   return {
     filters: { project: f.project ?? "", model: f.model ?? "", days, includeBench: !!f.includeBench },
     excluded: scanned.length - real.length,
@@ -8090,8 +8157,9 @@ function insights(f = {}) {
     levers: levers(list),
     agentModels: agentModels(list),
     compare: compare(rows),
+    trend: withTrend ? trend(list, inWide.filter(keep), days) : null,
     agents: agentShare(rows),
-    diagnosis: diagnose(rows, installedPlugin()),
+    diagnosis: diagnose(rows, installedPlugin(), recentSub),
     sessions: rows.slice(0, 40)
   };
 }
@@ -8109,7 +8177,7 @@ function agentShare(rows) {
   for (const r of rows) m.set(r.agent, (m.get(r.agent) ?? 0) + 1);
   return [...m].map(([agent, sessions]) => ({ agent, sessions })).sort((a, b) => b.sessions - a.sessions);
 }
-function diagnose(rows, installed = () => true) {
+function diagnose(rows, installed = () => true, recentSub) {
   const out = [];
   const recent2 = rows.slice(0, 10);
   const others = /* @__PURE__ */ new Map();
@@ -8119,11 +8187,11 @@ function diagnose(rows, installed = () => true) {
   }
   const none = recent2.filter((r) => !r.agent).length;
   if (none && recent2[0] && !recent2[0].agent) out.push({ code: "no-agent", sessions: none });
-  const sub = recent2.reduce((a, r) => ({ eco: a.eco + r.sub.eco, native: a.native + r.sub.native }), { eco: 0, native: 0 });
+  const sub = recentSub ?? recent2.reduce((a, r) => ({ eco: a.eco + r.sub.eco, native: a.native + r.sub.native }), { eco: 0, native: 0 });
   if (sub.native > 50 && sub.native > 4 * sub.eco) out.push({ code: "sub-native", ...sub });
   return out;
 }
-var ECO_FILE, NATIVE_FILE, isBench, pct, usesEco, CHEAP_SUB, priceRaw, JUDGMENT, ROLE_MODEL;
+var ECO_FILE, NATIVE_FILE, isBench, pct, usesEco, CHEAP_SUB, priceRaw, JUDGMENT, ROLE_MODEL, TREND_MIN_TURNS, TREND_MAX_DAYS, RECENT_DAYS;
 var init_insights = __esm({
   "src/insights.ts"() {
     "use strict";
@@ -8144,6 +8212,9 @@ var init_insights = __esm({
     };
     JUDGMENT = /secur|review|architect|audit/i;
     ROLE_MODEL = { "read-only": "claude-haiku-5.5", work: "claude-sonnet-5.5", judgment: "claude-sonnet-5.5" };
+    TREND_MIN_TURNS = 50;
+    TREND_MAX_DAYS = 90;
+    RECENT_DAYS = 7;
   }
 });
 
@@ -24027,6 +24098,15 @@ function summaryText(lang = uiLang(), days = 30) {
       `Co\xFBt par tour ${cmp.delta <= 0 ? "\u2212" : "+"}${Math.abs(Math.round(cmp.delta * 100))}% avec token-eco (m\xE9diane, ${nW} vs ${nO} sessions). Les t\xE2ches diff\xE8rent : une tendance, pas une preuve.`
     );
     const notSet = L("not set", "non r\xE9gl\xE9");
+    const tr = r.trend, perTurn = (x) => `$${x.toFixed(3)}`;
+    const trendLine = !tr ? [] : [tr.delta == null ? L(
+      `  Trend      no project and model active both in this period and in the ${tr.days} days before it.`,
+      `  Tendance   aucun projet et mod\xE8le actif \xE0 la fois sur cette p\xE9riode et sur les ${tr.days} jours d'avant.`
+    ) : L(
+      `  Trend      cost per turn ${perTurn(tr.previous.costPerTurn)} \u2192 ${perTurn(tr.current.costPerTurn)} (${tr.delta <= 0 ? "\u2212" : "+"}${Math.abs(Math.round(tr.delta * 100))}%) vs the ${tr.days} days before, same projects and models (${tr.pairs}). Tasks differ: a trend, not a proof.`,
+      `  Tendance   co\xFBt par tour ${perTurn(tr.previous.costPerTurn)} \u2192 ${perTurn(tr.current.costPerTurn)} (${tr.delta <= 0 ? "\u2212" : "+"}${Math.abs(Math.round(tr.delta * 100))}%) par rapport aux ${tr.days} jours d'avant, m\xEAmes projets et mod\xE8les (${tr.pairs}). Les t\xE2ches diff\xE8rent : une tendance, pas une preuve.`
+    )];
+    const onNative = r.agentModels.filter((a) => a.native > 0).sort((a, b2) => b2.native - a.native).slice(0, 4).map((a) => `${a.agent} ${a.native}${a.eco ? ` (${a.eco} token-eco)` : ""}`).join(", ");
     real = [
       L(
         `Real sessions, last ${d} days (${r.sessions.length} session(s), ${r.excluded} benchmark/temp hidden), ${formatUsd(b.cost)}:`,
@@ -24036,6 +24116,7 @@ function summaryText(lang = uiLang(), days = 30) {
         `  Coverage   main thread ${p(c.mainPct)} (${c.main.eco} token-eco / ${c.main.native} built-in) \xB7 subagents ${p(c.subPct)} (${c.sub.eco} / ${c.sub.native})`,
         `  Couverture fil principal ${p(c.mainPct)} (${c.main.eco} token-eco / ${c.main.native} natifs) \xB7 sous-agents ${p(c.subPct)} (${c.sub.eco} / ${c.sub.native})`
       ),
+      ...onNative ? [L(`  Built-in   subagent types still on the built-in file tools: ${onNative}`, `  Natifs     types de sous-agents encore sur les outils natifs : ${onNative}`)] : [],
       L(`  Bash       ${p(c.bashPct)} compacted (${c.bash.compacted} of ${c.bash.total})`, `  Bash       ${p(c.bashPct)} compact\xE9 (${c.bash.compacted} sur ${c.bash.total})`),
       L(
         `  Avoided    ${formatUsd(r.avoided.usd)} = ${p(r.avoided.shareOfCost)} of the bill (est., each session's own model)`,
@@ -24045,18 +24126,22 @@ function summaryText(lang = uiLang(), days = 30) {
         `  Cost       subagents ${p(b.cost ? b.costSub / b.cost : null)} \xB7 cache reads ${p(b.cost ? b.kinds.read / b.cost : null)} \xB7 cache writes ${p(b.cost ? b.kinds.write / b.cost : null)} \xB7 output ${p(b.cost ? b.kinds.output / b.cost : null)}`,
         `  Co\xFBt       sous-agents ${p(b.cost ? b.costSub / b.cost : null)} \xB7 lectures cache ${p(b.cost ? b.kinds.read / b.cost : null)} \xB7 \xE9critures cache ${p(b.cost ? b.kinds.write / b.cost : null)} \xB7 sortie ${p(b.cost ? b.kinds.output / b.cost : null)}`
       ),
-      `  ${L("Compare   ", "Comparaison")} ${verdict}`,
+      ...nW < 3 || nO < 3 ? [] : [`  ${L("Compare   ", "Comparaison")} ${verdict}`],
+      ...trendLine,
       ...r.diagnosis.map((x) => (x.code === "other-agent" && !x.installed ? "  \u2139 " : "  \u26A0 ") + (x.code === "other-agent" && !x.installed ? L(
         `${x.agent} was the main agent in ${x.sessions} of the last 10 sessions; its plugin is no longer installed (nothing to do).`,
         `${x.agent} \xE9tait l'agent principal dans ${x.sessions} des 10 derni\xE8res sessions ; son plugin n'est plus install\xE9 (rien \xE0 faire).`
       ) : x.code === "other-agent" ? L(
         `Another main agent is active: ${x.agent} (${x.sessions} of the last 10 sessions${x.latest ? ", including the latest" : ""}); disable that plugin to use token-eco:eco.`,
         `Un autre agent principal est actif : ${x.agent} (${x.sessions} des 10 derni\xE8res sessions${x.latest ? ", dont la derni\xE8re" : ""}) ; d\xE9sactive ce plugin pour utiliser token-eco:eco.`
-      ) : x.code === "no-agent" ? L(`${x.sessions} of the last 10 sessions ran without a custom main agent.`, `${x.sessions} des 10 derni\xE8res sessions sans agent principal personnalis\xE9.`) : L(`Subagents mostly use built-in tools (${x.native} vs ${x.eco} token-eco).`, `Sous-agents surtout sur les outils natifs (${x.native} contre ${x.eco} token-eco).`))),
+      ) : x.code === "no-agent" ? L(`${x.sessions} of the last 10 sessions ran without a custom main agent.`, `${x.sessions} des 10 derni\xE8res sessions sans agent principal personnalis\xE9.`) : L(
+        `Subagents mostly use built-in tools${x.days ? ` over the last ${x.days} days` : ""} (${x.native} vs ${x.eco} token-eco).`,
+        `Sous-agents surtout sur les outils natifs${x.days ? ` sur les ${x.days} derniers jours` : ""} (${x.native} contre ${x.eco} token-eco).`
+      ))),
       L('Levers (measured; setting in ~/.claude/settings.json "env"):', 'Leviers (mesur\xE9s ; r\xE9glage dans ~/.claude/settings.json "env") :'),
       `  ${L("Context above 300K (main)    ", "Contexte au-del\xE0 de 300K     ")} ${formatUsd(r.levers.compaction.over300k).padStart(10)}  CLAUDE_CODE_AUTO_COMPACT_WINDOW = ${r.levers.compaction.setting ?? L("not set (try 300k)", "non r\xE9gl\xE9 (essayer 300k)")}`,
       `  ${L(`Subagents on ${r.levers.subagents.cheaperModel.replace("claude-", "")} would save`, `Sous-agents en ${r.levers.subagents.cheaperModel.replace("claude-", "")} : \xE9conomie`)} ${formatUsd(r.levers.subagents.saving).padStart(6)}  CLAUDE_CODE_SUBAGENT_MODEL = ${r.levers.subagents.setting ?? notSet}`,
-      `  ${L(`Cache expired (${r.levers.rebuilds.count} rewrites)  `, `Cache expir\xE9 (${r.levers.rebuilds.count} r\xE9\xE9critures)`)} ${formatUsd(r.levers.rebuilds.cost).padStart(10)}  cache TTL = ${r.levers.rebuilds.setting ?? L("5m (try CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL=1h)", "5m (essayer CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL=1h)")}`,
+      `  ${L(`Cache expired (${r.levers.rebuilds.count} rewrites, ${r.levers.rebuilds.overHour.count} after > 1 h)`, `Cache expir\xE9 (${r.levers.rebuilds.count} r\xE9\xE9critures, dont ${r.levers.rebuilds.overHour.count} apr\xE8s > 1 h)`)} ${formatUsd(r.levers.rebuilds.cost).padStart(10)}  cache TTL = ${r.levers.rebuilds.setting ?? L("5m (try CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL=1h)", "5m (essayer CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL=1h)")}`,
       ""
     ];
   } catch {
@@ -24097,7 +24182,7 @@ init_config();
 import { execFile } from "node:child_process";
 import { extname as extname2 } from "node:path";
 import { fileURLToPath } from "node:url";
-var server = new McpServer({ name: "token-eco", version: "0.7.9" });
+var server = new McpServer({ name: "token-eco", version: "0.7.10" });
 var ROOT = process.env.CLAUDE_PROJECT_DIR ?? process.cwd();
 function adapter(name, tool) {
   return async (args) => {
@@ -24222,13 +24307,18 @@ var text = (t) => ({ content: [{ type: "text", text: t }] });
 server.registerTool(
   "eco_report",
   {
-    description: "token-eco savings summary; dashboard=true starts the local dashboard and returns its URL; audit=true lists what fills the starting context; models=true: subagent models used and suggested.",
-    inputSchema: { dashboard: external_exports.boolean().optional(), audit: external_exports.boolean().optional(), models: external_exports.boolean().optional() }
+    description: "token-eco savings summary; dashboard=true starts the local dashboard and returns its URL; audit=true lists what fills the starting context; models=true: subagent models used and suggested; days: period (default 30).",
+    inputSchema: {
+      dashboard: external_exports.boolean().optional(),
+      audit: external_exports.boolean().optional(),
+      models: external_exports.boolean().optional(),
+      days: external_exports.number().int().min(1).max(365).optional()
+    }
   },
   async (a) => {
     if (a.models) {
       try {
-        return text((await Promise.resolve().then(() => (init_insights(), insights_exports))).modelsText());
+        return text((await Promise.resolve().then(() => (init_insights(), insights_exports))).modelsText(a.days));
       } catch (e) {
         return { ...text(`eco_report: ${e.message}`), isError: true };
       }
@@ -24250,7 +24340,7 @@ server.registerTool(
     }
     if (!a.dashboard) {
       try {
-        return text(summaryText());
+        return text(summaryText(void 0, a.days));
       } catch (e) {
         return { ...text(`eco_report: ${e.message}`), isError: true };
       }

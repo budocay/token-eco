@@ -121,9 +121,9 @@ Les outils n'économisent que s'ils sont appelés. Mesuré sur des sessions rée
 
 ## Utilisation
 
-- `/eco-stats` : résumé dans le terminal : estimations par appel (aujourd'hui, 7 jours, total, par outil, par projet) et
-  les **sessions réelles** des 30 derniers jours d'après les logs Claude Code (tokens par tour et par session, avec vs
-  sans token-eco).
+- `/eco-stats [jours]` : résumé dans le terminal : estimations par appel (aujourd'hui, 7 jours, total, par outil, par
+  projet) et les **sessions réelles** des 30 derniers jours (ou du nombre de jours donné) d'après les logs Claude Code :
+  couverture des outils, répartition du coût, coût par tour comparé au même nombre de jours d'avant, et les leviers.
 - `/eco-dashboard` : lance le dashboard sur `http://127.0.0.1:4777` et ouvre le navigateur.
 - `/eco-statusline` : les économies dans la barre d'état de Claude Code.
 - Hors de Claude Code : `node server/dist/cli.js <stats [jours]|models [jours]|statusline|dashboard|serve|stop>`.
