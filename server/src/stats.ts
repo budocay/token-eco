@@ -60,7 +60,7 @@ export function statistics(q: StatsQuery = {}) {
 const pct = (a: Aggregate) => (a.native ? Math.round((a.saved / a.native) * 100) : 0);
 
 /** Plain-text summary for the terminal (/eco-stats). */
-export function summaryText(lang: "en" | "fr" = uiLang()): string {
+export function summaryText(lang: "en" | "fr" = uiLang(), days = 30): string {
   const fr = lang === "fr", L = (en: string, f: string) => (fr ? f : en);
   const s = statistics();
   const calls = (n: number) => fr ? `${n} appel${n > 1 ? "s" : ""}` : `${n} call${n === 1 ? "" : "s"}`;
@@ -68,7 +68,7 @@ export function summaryText(lang: "en" | "fr" = uiLang()): string {
     `${name.padEnd(12)} ${formatTokens(a.saved).padStart(8)} tokens  ${formatUsd(a.dollars).padStart(9)}  (−${pct(a)}%, ${calls(a.calls)})`;
   let real: string[] = [];
   try {
-    const r = insights({ days: 30 });
+    const r = insights({ days }), d = r.filters.days;
     const p = (x: number | null) => (x == null ? "–" : x > 0 && x < 0.001 ? "<0.1%" : `${+(x * 100).toFixed(x < 0.1 ? 1 : 0)}%`);
     const c = r.coverage, b = r.breakdown, cmp = r.compare, nW = cmp.all.with.sessions, nO = cmp.all.without.sessions;
     const verdict = nW < 3 || nO < 3
@@ -78,8 +78,8 @@ export function summaryText(lang: "en" | "fr" = uiLang()): string {
         `Coût par tour ${cmp.delta! <= 0 ? "−" : "+"}${Math.abs(Math.round(cmp.delta! * 100))}% avec token-eco (médiane, ${nW} vs ${nO} sessions). Les tâches diffèrent : une tendance, pas une preuve.`);
     const notSet = L("not set", "non réglé");
     real = [
-      L(`Real sessions, last 30 days (${r.sessions.length} session(s), ${r.excluded} benchmark/temp hidden), ${formatUsd(b.cost)}:`,
-        `Sessions réelles, 30 derniers jours (${r.sessions.length} session(s), ${r.excluded} benchmark/temp masquée(s)), ${formatUsd(b.cost)} :`),
+      L(`Real sessions, last ${d} days (${r.sessions.length} session(s), ${r.excluded} benchmark/temp hidden), ${formatUsd(b.cost)}:`,
+        `Sessions réelles, ${d} derniers jours (${r.sessions.length} session(s), ${r.excluded} benchmark/temp masquée(s)), ${formatUsd(b.cost)} :`),
       L(`  Coverage   main thread ${p(c.mainPct)} (${c.main.eco} token-eco / ${c.main.native} built-in) · subagents ${p(c.subPct)} (${c.sub.eco} / ${c.sub.native})`,
         `  Couverture fil principal ${p(c.mainPct)} (${c.main.eco} token-eco / ${c.main.native} natifs) · sous-agents ${p(c.subPct)} (${c.sub.eco} / ${c.sub.native})`),
       L(`  Bash       ${p(c.bashPct)} compacted (${c.bash.compacted} of ${c.bash.total})`, `  Bash       ${p(c.bashPct)} compacté (${c.bash.compacted} sur ${c.bash.total})`),

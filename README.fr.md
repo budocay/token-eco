@@ -126,7 +126,7 @@ Les outils n'économisent que s'ils sont appelés. Mesuré sur des sessions rée
   sans token-eco).
 - `/eco-dashboard` : lance le dashboard sur `http://127.0.0.1:4777` et ouvre le navigateur.
 - `/eco-statusline` : les économies dans la barre d'état de Claude Code.
-- Hors de Claude Code : `node server/dist/cli.js <stats|statusline|dashboard|serve|stop>`.
+- Hors de Claude Code : `node server/dist/cli.js <stats [jours]|models [jours]|statusline|dashboard|serve|stop>`.
 
 **Dashboard** : barre latérale des projets (tous, ou un seul, triés par dernière activité, une couleur chacun), période
 7 j/30 j/90 j/Tout, choix du modèle pour les tarifs, indicateurs (estimations par appel : dollars, tokens évités,

@@ -5,7 +5,7 @@ import { formatTokens, formatUsd, summaryText } from "./stats.ts";
 import { startServer } from "./web.ts";
 
 /**
- * Usage: node dist/cli.js <stats | statusline | dashboard [--no-open] | serve | stop>
+ * Usage: node dist/cli.js <stats [days] | models [days] | statusline | dashboard [--no-open] | serve | stop>
  */
 const [cmd = "stats", ...opts] = process.argv.slice(2);
 const port = readConfig().port;
@@ -30,7 +30,7 @@ function openBrowser(url: string): void {
 
 switch (cmd) {
   case "stats":
-    console.log(summaryText());
+    console.log(summaryText(undefined, Number(opts[0]) || 30));
     break;
 
   case "audit": {

@@ -1110,14 +1110,14 @@ function statistics(q = {}) {
   };
 }
 var pct2 = (a) => a.native ? Math.round(a.saved / a.native * 100) : 0;
-function summaryText(lang = uiLang()) {
+function summaryText(lang = uiLang(), days = 30) {
   const fr = lang === "fr", L = (en, f) => fr ? f : en;
   const s = statistics();
   const calls = (n) => fr ? `${n} appel${n > 1 ? "s" : ""}` : `${n} call${n === 1 ? "" : "s"}`;
   const line = (name, a) => `${name.padEnd(12)} ${formatTokens(a.saved).padStart(8)} tokens  ${formatUsd(a.dollars).padStart(9)}  (\u2212${pct2(a)}%, ${calls(a.calls)})`;
   let real = [];
   try {
-    const r = insights({ days: 30 });
+    const r = insights({ days }), d = r.filters.days;
     const p = (x) => x == null ? "\u2013" : x > 0 && x < 1e-3 ? "<0.1%" : `${+(x * 100).toFixed(x < 0.1 ? 1 : 0)}%`;
     const c = r.coverage, b = r.breakdown, cmp = r.compare, nW = cmp.all.with.sessions, nO = cmp.all.without.sessions;
     const verdict = nW < 3 || nO < 3 ? L(
@@ -1130,8 +1130,8 @@ function summaryText(lang = uiLang()) {
     const notSet = L("not set", "non r\xE9gl\xE9");
     real = [
       L(
-        `Real sessions, last 30 days (${r.sessions.length} session(s), ${r.excluded} benchmark/temp hidden), ${formatUsd(b.cost)}:`,
-        `Sessions r\xE9elles, 30 derniers jours (${r.sessions.length} session(s), ${r.excluded} benchmark/temp masqu\xE9e(s)), ${formatUsd(b.cost)} :`
+        `Real sessions, last ${d} days (${r.sessions.length} session(s), ${r.excluded} benchmark/temp hidden), ${formatUsd(b.cost)}:`,
+        `Sessions r\xE9elles, ${d} derniers jours (${r.sessions.length} session(s), ${r.excluded} benchmark/temp masqu\xE9e(s)), ${formatUsd(b.cost)} :`
       ),
       L(
         `  Coverage   main thread ${p(c.mainPct)} (${c.main.eco} token-eco / ${c.main.native} built-in) \xB7 subagents ${p(c.subPct)} (${c.sub.eco} / ${c.sub.native})`,
@@ -1272,7 +1272,7 @@ function openBrowser(url) {
 }
 switch (cmd) {
   case "stats":
-    console.log(summaryText());
+    console.log(summaryText(void 0, Number(opts[0]) || 30));
     break;
   case "audit": {
     const { auditText: auditText2 } = await Promise.resolve().then(() => (init_audit(), audit_exports));

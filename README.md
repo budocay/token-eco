@@ -120,7 +120,7 @@ The tools only save tokens when the agents call them. Measured on real sessions,
   sessions** of the last 30 days from the Claude Code logs (tokens per turn and per session, with vs without token-eco).
 - `/eco-dashboard`: starts the dashboard on `http://127.0.0.1:4777` and opens the browser.
 - `/eco-statusline`: savings in the Claude Code status line.
-- Outside Claude Code: `node server/dist/cli.js <stats|statusline|dashboard|serve|stop>`.
+- Outside Claude Code: `node server/dist/cli.js <stats [days]|models [days]|statusline|dashboard|serve|stop>`.
 
 **Dashboard**: project sidebar (all projects, or one, sorted by last activity, one colour each), period 7d/30d/90d/All,
 model selector for pricing, KPIs (per-call estimates: dollars, tokens avoided, reduction, calls), a **Real sessions**
