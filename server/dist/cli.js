@@ -919,7 +919,7 @@ function insights(f = {}) {
   const scanned = inPeriod.filter((s) => s.turns >= 2);
   const real = scanned.filter((s) => f.includeBench || !isBench(s.project, cfg));
   const auto = dominantModel(real);
-  if (auto) try {
+  if (auto && days === 30 && !f.project && !f.model && !f.includeBench) try {
     saveAutoModel(auto);
   } catch {
   }
@@ -1183,7 +1183,6 @@ function statistics(q = {}) {
 var pct2 = (a) => a.native ? Math.round(a.saved / a.native * 100) : 0;
 function summaryText(lang = uiLang(), days = 30) {
   const fr = lang === "fr", L = (en, f) => fr ? f : en;
-  const s = statistics();
   const calls = (n) => fr ? `${n} appel${n > 1 ? "s" : ""}` : `${n} call${n === 1 ? "" : "s"}`;
   const line = (name, a) => `${name.padEnd(12)} ${formatTokens(a.saved).padStart(8)} tokens  ${formatUsd(a.dollars).padStart(9)}  (\u2212${pct2(a)}%, ${calls(a.calls)})`;
   let real = [];
@@ -1247,6 +1246,7 @@ function summaryText(lang = uiLang(), days = 30) {
     ];
   } catch {
   }
+  const s = statistics();
   const { refused, fallbacks } = s.redirections.total, week = s.redirections.week;
   return [
     ...real,

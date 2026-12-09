@@ -62,7 +62,6 @@ const pct = (a: Aggregate) => (a.native ? Math.round((a.saved / a.native) * 100)
 /** Plain-text summary for the terminal (/eco-stats). */
 export function summaryText(lang: "en" | "fr" = uiLang(), days = 30): string {
   const fr = lang === "fr", L = (en: string, f: string) => (fr ? f : en);
-  const s = statistics();
   const calls = (n: number) => fr ? `${n} appel${n > 1 ? "s" : ""}` : `${n} call${n === 1 ? "" : "s"}`;
   const line = (name: string, a: WithDollars<Aggregate>) =>
     `${name.padEnd(12)} ${formatTokens(a.saved).padStart(8)} tokens  ${formatUsd(a.dollars).padStart(9)}  (−${pct(a)}%, ${calls(a.calls)})`;
@@ -115,6 +114,7 @@ export function summaryText(lang: "en" | "fr" = uiLang(), days = 30): string {
       "",
     ];
   } catch { /* logs unreadable: estimates only */ }
+  const s = statistics(); // after insights(): it may have just resolved the "auto" pricing model
   const { refused, fallbacks } = s.redirections.total, week = s.redirections.week;
   return [
     ...real,

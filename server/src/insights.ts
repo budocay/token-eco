@@ -241,7 +241,9 @@ export function insights(f: Filters = {}) {
   const scanned = inPeriod.filter((s) => s.turns >= 2);
   const real = scanned.filter((s) => f.includeBench || !isBench(s.project, cfg));
   const auto = dominantModel(real);
-  if (auto) try { saveAutoModel(auto); } catch { /* read-only data dir */ }
+  // "auto" pricing model = the dominant model of the last 30 days, all projects: a filtered or shorter view must
+  // not change it, or the same estimated total is priced differently from one report to the next.
+  if (auto && days === 30 && !f.project && !f.model && !f.includeBench) try { saveAutoModel(auto); } catch { /* read-only data dir */ }
   const list = f.model ? real.filter((s) => modelKey(s.model) === f.model) : real;
   const from = callWindows(list);
   const rows = list.map((s) => sessionRow(s, cfg, callsInWindow, from.get(s.id)));

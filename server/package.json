@@ -1,6 +1,6 @@
 {
   "name": "token-eco-server",
-  "version": "0.7.10",
+  "version": "0.7.11",
   "private": true,
   "type": "module",
   "description": "MCP server of token-saving file tools (token-eco Claude Code plugin)",

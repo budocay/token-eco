@@ -47,6 +47,7 @@ def h():
 before(async () => {
   dir = await mkdtemp(join(tmpdir(), "token-eco-"));
   process.env.TOKEN_ECO_HOME = join(dir, "home");
+  process.env.CLAUDE_CONFIG_DIR = join(dir, "claude"); // no real Claude Code logs or settings in the tests
   await writeFile(join(dir, "a.ts"), TS);
   await writeFile(join(dir, "b.py"), PY);
 });
