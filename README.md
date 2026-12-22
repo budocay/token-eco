@@ -135,7 +135,7 @@ rejects foreign `Host` headers.
 
 ## Pricing and estimates
 
-- Prices: official Anthropic table in `server/src/pricing.ts` (USD per million tokens, MTok; checked 2026-11-24).
+- Prices: official Anthropic table in `server/src/pricing.ts` (USD per million tokens, MTok; checked 2026-12-22).
   Fable 5.2 / 5 and Mythos are included; Haiku 5.5 requests above 100K prompt tokens are priced ×5; a model version
   missing from the table is priced like the newest listed model of its family.
 - A tool result is written to the prompt cache once (5-minute write), then re-read from the cache on every later turn.
@@ -182,6 +182,7 @@ including when the plugin does not help):
 | 0.7.6 | 2026-11-24 | a period only counts its own turns | 30-day bill shown $6,290 → real $2,362 |
 | 0.7.7 | 2026-11-24 | calls counted once across overlapping sessions | "avoided" shown $88.50 → $62.10 (2.6% of the bill) |
 | 0.7.8 | 2026-11-25 | subagent models, optional cap | 55 of 283 launches forced a model; re-priced saving $354 / 30 days; long task with Sonnet vs Opus subagents: same success, $1.17 vs $3.88 |
+| 0.7.9-0.7.13 | 2026-12 | stats period and trend, Opus 5.6 / Sonnet 5.6 prices, image reads out of the coverage, Bash file reads counted | real usage, 30 days, $1,614: coverage 100% (main), 58% (subagents; 35% while screenshots counted as built-in reads); avoided $58.65 = 3.6% (est.); 5,262 Bash calls read or searched files without token-eco (about a third of all Bash output); cost per turn +28% vs the 30 days before (3 project/model pairs, tasks differ) |
 
 **Offline** (`cd server && npm run bench`, free → `server/bench/RESULTS.md`): tool output compared with the real syntax
 tree (TypeScript compiler, Python `ast`) on zod, ajv, the MCP SDK and the Python stdlib (~260 files, 2,600 symbols):

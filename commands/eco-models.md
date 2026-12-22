@@ -6,7 +6,7 @@ argument-hint: "[agent-name…] (default: all)"
 Goal: propose a sensible model per subagent, from what the logs measured, and apply only what the user accepts.
 
 1. Call the `eco_report` MCP tool of the token-eco server with `models: true`. It returns, per subagent type over
-   the last 30 days: role, launches, cost, the models it really ran on, how often its launch carried an explicit
+   the last 30 days (add `days: N` for another period): role, launches, cost, the models it really ran on, how often its launch carried an explicit
    model, the suggested model and the estimated saving. If arguments are given ($ARGUMENTS), keep those agents.
 2. Find the agent files: `.claude/agents/` (project) and `~/.claude/agents/`. Read only the frontmatter of the
    agents that have a suggestion. Built-in and plugin agents (`general-purpose`, `Explore`, `name:agent`) have no

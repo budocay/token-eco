@@ -16,6 +16,8 @@ export interface SessionTotals {
   turns: number; subagentTurns: number; input: number; write5m: number; write1h: number; cacheRead: number;
   output: number; tokens: number; cost: number; peakContext: number; ecoCalls: number;
   tools: Record<string, number>; unpriced: string[];
+  /** Bash calls that print or search files themselves (cat, head, tail, sed -n, grep, rg): what read/search are for. */
+  bashFile: { main: number; sub: number };
   /** Cost split: subagents vs main thread, and by token kind (what drives the bill). */
   costSub: number; costKind: { input: number; write: number; read: number; output: number };
   levers: Levers;
@@ -61,6 +63,17 @@ export const REBUILD_GAP_MS = 5 * 60_000;
 export const REBUILD_LONG_GAP_MS = 60 * 60_000;
 const ECO_FILE_TOOL = /^mcp__plugin_token-eco_token-eco__(read|search|edit)$/;
 const NATIVE_FILE_TOOL = /^(Read|Grep|Glob|Edit|MultiEdit)$/;
+/** A Read of an image, a PDF or a notebook has no token-eco equivalent: logged as `Read(media)`, outside the coverage. */
+const MEDIA_FILE = /\.(png|jpe?g|gif|webp|bmp|ico|pdf|ipynb)$/i;
+
+/** A Bash command that prints or searches files itself: `cat f`, `head`/`tail f`, `sed -n … f`, `grep`/`rg` at the
+ *  start of a command (not fed by a pipe). Writes (`cat > f`, heredocs) and filters of another output do not count. */
+export function bashReadsFiles(command: string): boolean {
+  return command.split("<<")[0].split(/&&|\|\||;|\n/).some((part) => {
+    const first = part.split("|")[0].replace(/\s*2>\s*(&1|\/dev\/null)/g, "").trim();
+    return /^(cat|head|tail)\s+(-\S+\s+)*[^-<>\s][^<>]*$/.test(first) || /^sed\s+-n\s/.test(first) || /^(grep|egrep|rg)\s/.test(first);
+  });
+}
 
 export const projectsDir = () => join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), "projects");
 export const encodeProject = (dir: string) => resolve(dir).replace(/[^a-zA-Z0-9]/g, "-");
@@ -76,6 +89,7 @@ export function priceFor(model: string, forced?: string, promptTokens = 0): Mode
 export function emptyTotals(id = "", project = ""): SessionTotals {
   return { id, project, start: "", end: "", model: "", turns: 0, subagentTurns: 0, input: 0, write5m: 0, write1h: 0,
     cacheRead: 0, output: 0, tokens: 0, cost: 0, peakContext: 0, ecoCalls: 0, tools: {}, unpriced: [],
+    bashFile: { main: 0, sub: 0 },
     costSub: 0, costKind: { input: 0, write: 0, read: 0, output: 0 },
     levers: { over200k: 0, over300k: 0, rebuilds: 0, rebuildCost: 0, rebuildsLong: 0, rebuildLongCost: 0, subByModel: {}, startMain: 0, startSubs: [] }, agents: {} };
 }
@@ -116,8 +130,10 @@ function lineReader(t: SessionTotals, isSub: boolean, opts: LogOptions): (o: any
       if (c?.type === "tool_use" && !seenTool.has(c.id)) {
         seenTool.add(c.id);
         if (ECO_TOOL.test(c.name)) t.ecoCalls++;
-        const key = (isSub ? "sub:" : "") + String(c.name).replace(ECO_TOOL, "eco:");
+        const name = c.name === "Read" && MEDIA_FILE.test(String(c.input?.file_path ?? "")) ? "Read(media)" : String(c.name);
+        const key = (isSub ? "sub:" : "") + name.replace(ECO_TOOL, "eco:");
         t.tools[key] = (t.tools[key] ?? 0) + 1;
+        if (c.name === "Bash" && bashReadsFiles(String(c.input?.command ?? ""))) t.bashFile[isSub ? "sub" : "main"]++;
         if ((c.name === "Agent" || c.name === "Task") && typeof c.input?.model === "string") {
           const a = agentUse(t, String(c.input.subagent_type ?? "general-purpose"));
           a.forced[c.input.model] = (a.forced[c.input.model] ?? 0) + 1;
@@ -125,7 +141,7 @@ function lineReader(t: SessionTotals, isSub: boolean, opts: LogOptions): (o: any
         if (isSub && (/^(Edit|Write|MultiEdit|NotebookEdit)$/.test(c.name) || /__edit$/.test(c.name))) use().edits++;
         else if (isSub && c.name === "Bash") use().bash++;
         if (isSub && ECO_FILE_TOOL.test(c.name)) use().eco++;
-        else if (isSub && NATIVE_FILE_TOOL.test(c.name)) use().native++;
+        else if (isSub && NATIVE_FILE_TOOL.test(name)) use().native++;
       }
     }
     const u = m.usage;

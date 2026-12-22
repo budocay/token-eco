@@ -16,7 +16,9 @@ Goal: let the user's existing subagents benefit from the token-eco MCP tools.
      what it already has (Read → read; Grep or Glob → search; Edit → edit), replace older
      token-eco names, keep the existing format (comma list or YAML list). No `tools:` field
      = the agent already inherits every tool: do not add one.
-   - Insert or REPLACE the block between the markers (keep exactly one) at the end of the body:
+   - Insert or REPLACE the block between the markers (keep exactly one) at the end of the body. Name only
+     the token-eco tools the agent ends up with: leave out the `edit` part (or the `search` part) for an
+     agent that does not have that tool.
      ```
      <!-- token-eco:start -->
      To save tokens, prefer the token-eco tools: read (outline, name=symbol, start/end, or

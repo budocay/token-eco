@@ -141,7 +141,7 @@ rejette les en-têtes `Host` étrangers.
 ## Tarifs et estimations
 
 - Prix : table officielle d'Anthropic dans `server/src/pricing.ts` (USD par million de tokens, MTok ; vérifiée le
-  2026-11-24). Fable 5.2 / 5 et Mythos sont inclus ; les requêtes Haiku 5.5 au-delà de 100K tokens de prompt sont
+  2026-12-22). Fable 5.2 / 5 et Mythos sont inclus ; les requêtes Haiku 5.5 au-delà de 100K tokens de prompt sont
   comptées ×5 ; une version de modèle absente de la table est comptée au prix du modèle listé le plus récent de sa
   famille.
 - Un résultat d'outil est écrit une fois dans le cache du prompt (écriture 5 minutes), puis relu depuis le cache à chaque
@@ -190,6 +190,7 @@ mesuré, y compris quand le plugin n'aide pas) :
 | 0.7.6 | 2026-11-24 | une période ne compte que ses propres tours | facture 30 jours affichée 6 290 $ → réelle 2 362 $ |
 | 0.7.7 | 2026-11-24 | appels comptés une fois entre sessions qui se chevauchent | « évité » affiché 88,50 $ → 62,10 $ (2,6 % de la facture) |
 | 0.7.8 | 2026-11-25 | modèles des sous-agents, plafond optionnel | 55 lancements sur 283 forçaient un modèle ; économie re-chiffrée 354 $ / 30 jours ; tâche longue avec sous-agents Sonnet ou Opus : même réussite, 1,17 $ contre 3,88 $ |
+| 0.7.9-0.7.13 | 2026-12 | période des stats et tendance, prix Opus 5.6 / Sonnet 5.6, lectures d'images sorties de la couverture, lectures de fichiers par Bash comptées | usage réel, 30 jours, 1 614 $ : couverture 100 % (principal), 58 % (sous-agents ; 35 % tant que les captures d'écran comptaient comme lectures natives) ; « évité » 58,65 $ = 3,6 % (est.) ; 5 262 appels Bash ont lu ou fouillé des fichiers sans token-eco (environ un tiers de toute la sortie Bash) ; coût par tour +28 % par rapport aux 30 jours d'avant (3 couples projet/modèle, tâches différentes) |
 
 **Hors ligne** (`cd server && npm run bench`, gratuit → `server/bench/RESULTS.md`) : sortie des outils comparée au vrai
 arbre syntaxique (compilateur TypeScript, `ast` Python) sur zod, ajv, le SDK MCP et la stdlib Python (~260 fichiers,

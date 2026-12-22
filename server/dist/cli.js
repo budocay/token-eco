@@ -430,6 +430,12 @@ function agentType(log) {
     return "?";
   }
 }
+function bashReadsFiles(command) {
+  return command.split("<<")[0].split(/&&|\|\||;|\n/).some((part) => {
+    const first = part.split("|")[0].replace(/\s*2>\s*(&1|\/dev\/null)/g, "").trim();
+    return /^(cat|head|tail)\s+(-\S+\s+)*[^-<>\s][^<>]*$/.test(first) || /^sed\s+-n\s/.test(first) || /^(grep|egrep|rg)\s/.test(first);
+  });
+}
 function priceFor(model, forced, promptTokens = 0) {
   return requestPrice(forced ?? modelKey(model), promptTokens);
 }
@@ -453,6 +459,7 @@ function emptyTotals(id = "", project = "") {
     ecoCalls: 0,
     tools: {},
     unpriced: [],
+    bashFile: { main: 0, sub: 0 },
     costSub: 0,
     costKind: { input: 0, write: 0, read: 0, output: 0 },
     levers: { over200k: 0, over300k: 0, rebuilds: 0, rebuildCost: 0, rebuildsLong: 0, rebuildLongCost: 0, subByModel: {}, startMain: 0, startSubs: [] },
@@ -493,8 +500,10 @@ function lineReader(t, isSub, opts2) {
       if (c2?.type === "tool_use" && !seenTool.has(c2.id)) {
         seenTool.add(c2.id);
         if (ECO_TOOL.test(c2.name)) t.ecoCalls++;
-        const key = (isSub ? "sub:" : "") + String(c2.name).replace(ECO_TOOL, "eco:");
+        const name = c2.name === "Read" && MEDIA_FILE.test(String(c2.input?.file_path ?? "")) ? "Read(media)" : String(c2.name);
+        const key = (isSub ? "sub:" : "") + name.replace(ECO_TOOL, "eco:");
         t.tools[key] = (t.tools[key] ?? 0) + 1;
+        if (c2.name === "Bash" && bashReadsFiles(String(c2.input?.command ?? ""))) t.bashFile[isSub ? "sub" : "main"]++;
         if ((c2.name === "Agent" || c2.name === "Task") && typeof c2.input?.model === "string") {
           const a = agentUse(t, String(c2.input.subagent_type ?? "general-purpose"));
           a.forced[c2.input.model] = (a.forced[c2.input.model] ?? 0) + 1;
@@ -502,7 +511,7 @@ function lineReader(t, isSub, opts2) {
         if (isSub && (/^(Edit|Write|MultiEdit|NotebookEdit)$/.test(c2.name) || /__edit$/.test(c2.name))) use().edits++;
         else if (isSub && c2.name === "Bash") use().bash++;
         if (isSub && ECO_FILE_TOOL.test(c2.name)) use().eco++;
-        else if (isSub && NATIVE_FILE_TOOL.test(c2.name)) use().native++;
+        else if (isSub && NATIVE_FILE_TOOL.test(name)) use().native++;
       }
     }
     const u = m.usage;
@@ -636,7 +645,7 @@ function listSessionsMulti(scope, daysList, root = projectsDir()) {
   for (const l of out) l.sort((a, b) => b.end.localeCompare(a.end));
   return out;
 }
-var agentUse, REBUILD_GAP_MS, REBUILD_LONG_GAP_MS, ECO_FILE_TOOL, NATIVE_FILE_TOOL, projectsDir, ECO_TOOL, modelKey, cacheMulti;
+var agentUse, REBUILD_GAP_MS, REBUILD_LONG_GAP_MS, ECO_FILE_TOOL, NATIVE_FILE_TOOL, MEDIA_FILE, projectsDir, ECO_TOOL, modelKey, cacheMulti;
 var init_sessions = __esm({
   "src/sessions.ts"() {
     "use strict";
@@ -647,6 +656,7 @@ var init_sessions = __esm({
     REBUILD_LONG_GAP_MS = 60 * 6e4;
     ECO_FILE_TOOL = /^mcp__plugin_token-eco_token-eco__(read|search|edit)$/;
     NATIVE_FILE_TOOL = /^(Read|Grep|Glob|Edit|MultiEdit)$/;
+    MEDIA_FILE = /\.(png|jpe?g|gif|webp|bmp|ico|pdf|ipynb)$/i;
     projectsDir = () => join4(process.env.CLAUDE_CONFIG_DIR ?? join4(homedir2(), ".claude"), "projects");
     ECO_TOOL = /^mcp__plugin_token-eco_token-eco__/;
     modelKey = (model) => model.replace(/-\d{8}$/, "").replace(/-(\d+)-(\d+)$/, "-$1.$2");
@@ -715,6 +725,7 @@ function sessionRow(s, cfg, calls = callsInWindow, from = s.start) {
     main: { eco: count("", ECO_FILE), native: count("", NATIVE_FILE) },
     sub: { eco: count("sub:", ECO_FILE), native: count("sub:", NATIVE_FILE) },
     bash: { total: (s.tools.Bash ?? 0) + (s.tools["sub:Bash"] ?? 0), compacted: eco.find((c) => c.tool === "bash")?.calls ?? 0 },
+    bashFile: s.bashFile ?? { main: 0, sub: 0 },
     avoidedTokens: saved,
     avoidedUsd: saved / 1e6 * rate
   };
@@ -931,6 +942,7 @@ function insights(f = {}) {
   const total = (pick) => rows.reduce((a, r) => ({ eco: a.eco + pick(r).eco, native: a.native + pick(r).native }), { eco: 0, native: 0 });
   const main = total((r) => r.main), sub = total((r) => r.sub);
   const bash = rows.reduce((a, r) => ({ total: a.total + r.bash.total, compacted: a.compacted + r.bash.compacted }), { total: 0, compacted: 0 });
+  const bashFile = rows.reduce((a, r) => ({ main: a.main + r.bashFile.main, sub: a.sub + r.bashFile.sub }), { main: 0, sub: 0 });
   const avoidedUsd = rows.reduce((a, r) => a + r.avoidedUsd, 0), cost = rows.reduce((a, r) => a + r.cost, 0);
   const recentDays = Math.min(days, RECENT_DAYS);
   const recentList = inWeek.filter(keep);
@@ -943,7 +955,7 @@ function insights(f = {}) {
     autoModel: auto ?? null,
     projects: [...new Set(real.map((s) => s.project))].map((p) => ({ path: p, name: shortName(p) })),
     models: [...new Set(real.map((s) => modelKey(s.model)))],
-    coverage: { main, sub, bash, mainPct: pct(main), subPct: pct(sub), bashPct: bash.total ? bash.compacted / bash.total : null },
+    coverage: { main, sub, bash, bashFile, mainPct: pct(main), subPct: pct(sub), bashPct: bash.total ? bash.compacted / bash.total : null },
     avoided: { tokens: rows.reduce((a, r) => a + r.avoidedTokens, 0), usd: avoidedUsd, shareOfCost: cost ? avoidedUsd / cost : 0 },
     breakdown: breakdown(list),
     levers: levers(list),
@@ -1220,6 +1232,10 @@ function summaryText(lang = uiLang(), days = 30) {
       ),
       ...onNative ? [L(`  Built-in   subagent types still on the built-in file tools: ${onNative}`, `  Natifs     types de sous-agents encore sur les outils natifs : ${onNative}`)] : [],
       L(`  Bash       ${p(c.bashPct)} compacted (${c.bash.compacted} of ${c.bash.total})`, `  Bash       ${p(c.bashPct)} compact\xE9 (${c.bash.compacted} sur ${c.bash.total})`),
+      ...c.bashFile.main + c.bashFile.sub ? [L(
+        `  Bash reads ${c.bashFile.main} main thread \xB7 ${c.bashFile.sub} subagents: Bash calls that print or search files (cat, sed -n, head, tail, grep, rg), not compacted`,
+        `  Lect. Bash ${c.bashFile.main} fil principal \xB7 ${c.bashFile.sub} sous-agents : appels Bash qui affichent ou fouillent des fichiers (cat, sed -n, head, tail, grep, rg), non compact\xE9s`
+      )] : [],
       L(
         `  Avoided    ${formatUsd(r.avoided.usd)} = ${p(r.avoided.shareOfCost)} of the bill (est., each session's own model)`,
         `  \xC9vit\xE9      ${formatUsd(r.avoided.usd)} = ${p(r.avoided.shareOfCost)} de la facture (est., mod\xE8le de chaque session)`

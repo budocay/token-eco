@@ -349,6 +349,37 @@ test("edit not found: closest passage (indentation, distinctive line, shared wor
   await rm(dir, { recursive: true, force: true });
 });
 
+test("sessions: media reads stay out of the coverage, Bash calls that read files are counted", async () => {
+  const { listSessions, encodeProject, bashReadsFiles } = await import("../src/sessions.ts");
+  const { sessionRow } = await import("../src/insights.ts");
+  const { mkdir } = await import("node:fs/promises");
+  for (const c of ["cat src/a.ts", "cd app && sed -n '1,40p' f.ts | head -5", "grep -rn foo src 2>/dev/null", "tail -20 log.txt; echo done"])
+    assert.equal(bashReadsFiles(c), true, c);
+  for (const c of ["npm test | grep fail", "cat > f.js <<'EOF'\ngrep x y\nEOF", "cat <<EOF\nhello\nEOF", "git log | head -5", "sed -i '' 's/a/b/' f.ts", ""])
+    assert.equal(bashReadsFiles(c), false, c);
+
+  const root = await mkdtemp(join(tmpdir(), "token-eco-media-"));
+  const proj = "/tmp/media-project", d = join(root, encodeProject(proj));
+  await mkdir(join(d, "s", "subagents"), { recursive: true });
+  const usage = { input_tokens: 10, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 5 };
+  const msg = (id: string, content: unknown[]) => JSON.stringify({ type: "assistant", cwd: proj, timestamp: "2026-01-01T10:00:00Z",
+    message: { id, model: "claude-sonnet-5-5", usage, content } });
+  const use = (id: string, name: string, input: object) => ({ type: "tool_use", id, name, input });
+  await writeFile(join(d, "s.jsonl"), msg("m1", [use("t1", "Bash", { command: "cat src/a.ts" }), use("t2", "Bash", { command: "npm test" })]));
+  await writeFile(join(d, "s", "subagents", "a.jsonl"), msg("m2", [use("t3", "Read", { file_path: "/x/shot.PNG" }),
+    use("t4", "Read", { file_path: "/x/a.ts" }), use("t5", "Bash", { command: "grep -n foo a.ts" })]));
+  await writeFile(join(d, "s", "subagents", "a.meta.json"), JSON.stringify({ agentType: "scout" }));
+  const s = listSessions({ project: proj }, root)[0];
+  assert.equal(s.tools["sub:Read"], 1);
+  assert.equal(s.tools["sub:Read(media)"], 1);
+  assert.equal(s.agents.scout.native, 1);
+  assert.deepEqual(s.bashFile, { main: 1, sub: 1 });
+  const row = sessionRow(s, DEFAULT_CONFIG, () => []);
+  assert.deepEqual(row.sub, { eco: 0, native: 1 });
+  assert.deepEqual(row.bashFile, { main: 1, sub: 1 });
+  await rm(root, { recursive: true, force: true });
+});
+
 test("sessions: real usage from Claude Code logs (dedup by message id, subagents, eco vs not)", async () => {
   const { listSessions, compareSessions, encodeProject } = await import("../src/sessions.ts");
   const { mkdir } = await import("node:fs/promises");

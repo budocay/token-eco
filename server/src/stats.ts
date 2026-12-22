@@ -91,6 +91,8 @@ export function summaryText(lang: "en" | "fr" = uiLang(), days = 30): string {
         `  Couverture fil principal ${p(c.mainPct)} (${c.main.eco} token-eco / ${c.main.native} natifs) · sous-agents ${p(c.subPct)} (${c.sub.eco} / ${c.sub.native})`),
       ...(onNative ? [L(`  Built-in   subagent types still on the built-in file tools: ${onNative}`, `  Natifs     types de sous-agents encore sur les outils natifs : ${onNative}`)] : []),
       L(`  Bash       ${p(c.bashPct)} compacted (${c.bash.compacted} of ${c.bash.total})`, `  Bash       ${p(c.bashPct)} compacté (${c.bash.compacted} sur ${c.bash.total})`),
+      ...(c.bashFile.main + c.bashFile.sub ? [L(`  Bash reads ${c.bashFile.main} main thread · ${c.bashFile.sub} subagents: Bash calls that print or search files (cat, sed -n, head, tail, grep, rg), not compacted`,
+        `  Lect. Bash ${c.bashFile.main} fil principal · ${c.bashFile.sub} sous-agents : appels Bash qui affichent ou fouillent des fichiers (cat, sed -n, head, tail, grep, rg), non compactés`)] : []),
       L(`  Avoided    ${formatUsd(r.avoided.usd)} = ${p(r.avoided.shareOfCost)} of the bill (est., each session's own model)`,
         `  Évité      ${formatUsd(r.avoided.usd)} = ${p(r.avoided.shareOfCost)} de la facture (est., modèle de chaque session)`),
       L(`  Cost       subagents ${p(b.cost ? b.costSub / b.cost : null)} · cache reads ${p(b.cost ? b.kinds.read / b.cost : null)} · cache writes ${p(b.cost ? b.kinds.write / b.cost : null)} · output ${p(b.cost ? b.kinds.output / b.cost : null)}`,

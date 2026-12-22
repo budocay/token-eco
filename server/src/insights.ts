@@ -25,6 +25,7 @@ export interface SessionRow {
   id: string; project: string; name: string; agent: string; model: string; start: string; end: string;
   turns: number; subagentTurns: number; cost: number; costSub: number; costPerTurn: number; tokensPerTurn: number;
   peakContext: number; main: Coverage; sub: Coverage; bash: { total: number; compacted: number };
+  bashFile: { main: number; sub: number };
   avoidedTokens: number; avoidedUsd: number;
 }
 
@@ -65,6 +66,7 @@ export function sessionRow(s: SessionTotals, cfg: Config, calls = callsInWindow,
     main: { eco: count("", ECO_FILE), native: count("", NATIVE_FILE) },
     sub: { eco: count("sub:", ECO_FILE), native: count("sub:", NATIVE_FILE) },
     bash: { total: (s.tools.Bash ?? 0) + (s.tools["sub:Bash"] ?? 0), compacted: eco.find((c) => c.tool === "bash")?.calls ?? 0 },
+    bashFile: s.bashFile ?? { main: 0, sub: 0 },
     avoidedTokens: saved, avoidedUsd: (saved / 1e6) * rate,
   };
 }
@@ -251,6 +253,7 @@ export function insights(f: Filters = {}) {
     rows.reduce((a, r) => ({ eco: a.eco + pick(r).eco, native: a.native + pick(r).native }), { eco: 0, native: 0 });
   const main = total((r) => r.main), sub = total((r) => r.sub);
   const bash = rows.reduce((a, r) => ({ total: a.total + r.bash.total, compacted: a.compacted + r.bash.compacted }), { total: 0, compacted: 0 });
+  const bashFile = rows.reduce((a, r) => ({ main: a.main + r.bashFile.main, sub: a.sub + r.bashFile.sub }), { main: 0, sub: 0 });
   const avoidedUsd = rows.reduce((a, r) => a + r.avoidedUsd, 0), cost = rows.reduce((a, r) => a + r.cost, 0);
   // A resumed session carries weeks of history: the subagent warning only looks at the last 7 days of turns.
   const recentDays = Math.min(days, RECENT_DAYS);
@@ -262,7 +265,7 @@ export function insights(f: Filters = {}) {
     excluded: scanned.length - real.length, excludePatterns: cfg.excludeProjects, autoModel: auto ?? null,
     projects: [...new Set(real.map((s) => s.project))].map((p) => ({ path: p, name: shortName(p) })),
     models: [...new Set(real.map((s) => modelKey(s.model)))],
-    coverage: { main, sub, bash, mainPct: pct(main), subPct: pct(sub), bashPct: bash.total ? bash.compacted / bash.total : null },
+    coverage: { main, sub, bash, bashFile, mainPct: pct(main), subPct: pct(sub), bashPct: bash.total ? bash.compacted / bash.total : null },
     avoided: { tokens: rows.reduce((a, r) => a + r.avoidedTokens, 0), usd: avoidedUsd, shareOfCost: cost ? avoidedUsd / cost : 0 },
     breakdown: breakdown(list),
     levers: levers(list),

@@ -185,6 +185,7 @@ const FR = {
     "principaux postes de coût dans tes logs, et le réglage Claude Code (settings.json \"env\") qui agit sur chacun",
   "With vs without token-eco": "Avec vs sans token-eco",
   "same project and model only · medians per turn (subagent turns included)": "même projet et même modèle uniquement · médianes par tour (tours des sous-agents inclus)",
+  " · {0} read files (cat, sed, grep…)": " · {0} lisent des fichiers (cat, sed, grep…)",
   "Sessions": "Sessions", "coverage = token-eco share of file reads / searches / edits": "couverture = part de token-eco dans les lectures / recherches / éditions de fichiers",
   "Coverage counts token-eco read/search/edit against built-in Read/Grep/Glob/Edit/MultiEdit. Bash compacted and \"avoided\" come from the token-eco calls recorded in the same project during the session (no session id in that table: parallel sessions of one project share them). \"Avoided\" is priced with each session's own model.":
     "La couverture compte les read/search/edit de token-eco face aux Read/Grep/Glob/Edit/MultiEdit natifs. « Bash compacté » et « évité » viennent des appels token-eco enregistrés dans le même projet pendant la session (pas d'identifiant de session dans cette table : des sessions parallèles d'un même projet se les partagent). « Évité » est chiffré avec le modèle de chaque session.",
@@ -458,7 +459,8 @@ function renderSessions(s) {
   $("cSub").textContent = share(c.subPct);
   $("cSubSub").textContent = t("{0} token-eco / {1} built-in", nf.format(c.sub.eco), nf.format(c.sub.native));
   $("cBash").textContent = share(c.bashPct);
-  $("cBashSub").textContent = t("{0} of {1} Bash calls", nf.format(c.bash.compacted), nf.format(c.bash.total));
+  $("cBashSub").textContent = t("{0} of {1} Bash calls", nf.format(c.bash.compacted), nf.format(c.bash.total))
+    + (c.bashFile && c.bashFile.main + c.bashFile.sub ? t(" · {0} read files (cat, sed, grep…)", nf.format(c.bashFile.main + c.bashFile.sub)) : "");
   $("cAvoid").textContent = usd(s.avoided.usd);
   $("cAvoidSub").textContent = t("{0} of {1} · {2} tokens", share(s.avoided.shareOfCost), usd(s.breakdown.cost), tok(s.avoided.tokens));
 
