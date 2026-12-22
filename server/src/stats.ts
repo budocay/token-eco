@@ -54,6 +54,7 @@ export function statistics(q: StatsQuery = {}) {
     byWorkdir: scope.project ? byWorkdir(scope).map($) : [],
     recent: recent(30, scope),
     redirections: { day: redirectStats("day"), week: redirectStats("week"), total: redirectStats("total") },
+    coldPrompts: { week: redirectStats("week", true), total: redirectStats("total", true) },
   };
 }
 
@@ -134,6 +135,8 @@ export function summaryText(lang: "en" | "fr" = uiLang(), days = 30): string {
     "",
     L(`Hook: ${week.refused} built-in Read/Grep redirected, ${week.fallbacks} allowed on retry (7 days) · ${refused} / ${fallbacks} (total)`,
       `Hook : ${week.refused} Read/Grep natifs redirigés, ${week.fallbacks} autorisés à la relance (7 jours) · ${refused} / ${fallbacks} (total)`),
+    ...(s.coldPrompts.total.refused ? [L(`Cache: ${s.coldPrompts.week.refused} prompt(s) held back on an expired cache, ${s.coldPrompts.week.fallbacks} sent again as is (7 days) · ${s.coldPrompts.total.refused} / ${s.coldPrompts.total.fallbacks} (total)`,
+      `Cache : ${s.coldPrompts.week.refused} message(s) retenu(s) sur un cache expiré, ${s.coldPrompts.week.fallbacks} renvoyé(s) tel(s) quel(s) (7 jours) · ${s.coldPrompts.total.refused} / ${s.coldPrompts.total.fallbacks} (total)`)] : []),
     "",
     L(`Pricing: ${s.pricing.label}, $${s.pricing.rate.toFixed(2)}/MTok avoided (${s.pricing.formula}; prices checked ${s.pricing.checked}).`,
       `Tarifs : ${s.pricing.label}, $${s.pricing.rate.toFixed(2)}/MTok évité (tokens économisés × (écriture cache 5 min + ${s.pricing.laterTurns} tours suivants × lecture cache) par MTok ; prix vérifiés le ${s.pricing.checked}).`),

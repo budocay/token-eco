@@ -1,5 +1,5 @@
 // src/hook.ts
-import { readFileSync as readFileSync3, statSync, writeFileSync as writeFileSync3 } from "node:fs";
+import { closeSync, openSync, readFileSync as readFileSync3, readSync, statSync, writeFileSync as writeFileSync3 } from "node:fs";
 import { homedir as homedir2 } from "node:os";
 import { dirname as dirname2, extname as extname2, isAbsolute as isAbsolute2, join as join4 } from "node:path";
 
@@ -40,6 +40,17 @@ var PRICES = {
 };
 var DEFAULT_MODEL = "claude-sonnet-5.5";
 var modelTier = (m) => [/haiku/i, /sonnet/i, /opus/i, /fable|mythos/i].findIndex((t) => t.test(m));
+function priceKey(key) {
+  if (PRICES[key]) return key;
+  const family2 = /^claude-[a-z]+/.exec(key)?.[0];
+  return family2 ? Object.keys(PRICES).find((k) => k.startsWith(family2 + "-")) : void 0;
+}
+function requestPrice(key, promptTokens = 0) {
+  const k = priceKey(key);
+  if (!k) return void 0;
+  const p = PRICES[k], f = p.longPrompt && promptTokens > p.longPrompt.above ? p.longPrompt.factor : 1;
+  return f === 1 ? p : { ...p, input: p.input * f, cacheWrite5m: p.cacheWrite5m * f, cacheRead: p.cacheRead * f, output: p.output * f };
+}
 
 // src/config.ts
 function dataDir() {
@@ -55,6 +66,7 @@ var DEFAULT_CONFIG = {
   // 9600 tokens × 2.5 chars = 24K characters: the size threshold validated by the adoption bench (was 6000 × 4).
   hook: { mode: "redirect", lineThreshold: 300, minTokens: 9600 },
   subagents: { maxExplicitModel: "" },
+  cacheWarning: { mode: "block", idleMinutes: 60, minTokens: 1e5 },
   lang: "auto"
 };
 function readConfig() {
@@ -79,6 +91,11 @@ function readConfig() {
       port: Number.isFinite(c.port) ? c.port : DEFAULT_CONFIG.port,
       hook,
       subagents: { maxExplicitModel: ["haiku", "sonnet", "opus"].includes(c.subagents?.maxExplicitModel) ? c.subagents.maxExplicitModel : "" },
+      cacheWarning: {
+        mode: c.cacheWarning?.mode === "off" ? "off" : "block",
+        idleMinutes: Number.isFinite(c.cacheWarning?.idleMinutes) ? c.cacheWarning.idleMinutes : DEFAULT_CONFIG.cacheWarning.idleMinutes,
+        minTokens: Number.isFinite(c.cacheWarning?.minTokens) ? c.cacheWarning.minTokens : DEFAULT_CONFIG.cacheWarning.minTokens
+      },
       lang: c.lang === "en" || c.lang === "fr" ? c.lang : "auto"
     };
     if (old) writeFileSync(f, JSON.stringify(cfg, null, 2) + "\n");
@@ -1044,6 +1061,11 @@ function guidanceOutput(event = "SessionStart") {
   return JSON.stringify({ hookSpecificOutput: { hookEventName: event, additionalContext: GUIDANCE } });
 }
 
+// src/sessions.ts
+var REBUILD_GAP_MS = 5 * 6e4;
+var REBUILD_LONG_GAP_MS = 60 * 6e4;
+var modelKey = (model) => model.replace(/-\d{8}$/, "").replace(/-(\d+)-(\d+)$/, "-$1.$2");
+
 // src/hook.ts
 var DELAI_REPLI_MS = 10 * 6e4;
 var NON_TEXT = /* @__PURE__ */ new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".pdf", ".ipynb"]);
@@ -1296,6 +1318,74 @@ function measureRead(e, file, returned, native) {
     details: { file }
   });
 }
+function lastReply(transcript, tailBytes = 2e6) {
+  let text = "";
+  try {
+    const size = statSync(transcript).size, len = Math.min(size, tailBytes), buf = Buffer.alloc(len);
+    const fd = openSync(transcript, "r");
+    try {
+      readSync(fd, buf, 0, len, size - len);
+    } finally {
+      closeSync(fd);
+    }
+    text = buf.toString("utf8");
+  } catch {
+    return null;
+  }
+  const lines = text.split("\n");
+  let found = null;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (!lines[i]) continue;
+    let o;
+    try {
+      o = JSON.parse(lines[i]);
+    } catch {
+      continue;
+    }
+    if (o.isSidechain) continue;
+    if (!found && (o.type === "system" && o.subtype === "compact_boundary" || o.isCompactSummary)) return null;
+    const u = o.type === "assistant" && o.message?.model !== "<synthetic>" ? o.message?.usage : null;
+    if (!u || !o.timestamp) continue;
+    found ??= {
+      at: Date.parse(o.timestamp),
+      model: String(o.message.model ?? ""),
+      oneHour: false,
+      context: (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.output_tokens ?? 0)
+    };
+    if (u.cache_creation?.ephemeral_1h_input_tokens) {
+      found.oneHour = true;
+      break;
+    }
+    if (u.cache_creation?.ephemeral_5m_input_tokens) break;
+  }
+  return found;
+}
+function coldPrompt(e, config, state, now = Date.now(), entrypoint = process.env.CLAUDE_CODE_ENTRYPOINT, reply = lastReply) {
+  const w = config.cacheWarning;
+  if (!w || w.mode === "off" || entrypoint !== "cli" || !e.transcript_path || /^\s*\//.test(e.prompt ?? "")) return { action: "pass" };
+  const r = reply(e.transcript_path);
+  if (!r || !Number.isFinite(r.at)) return { action: "pass" };
+  const idle = now - r.at;
+  if (idle < Math.max(w.idleMinutes, 5) * 6e4 || r.context < w.minTokens) return { action: "pass" };
+  const key = `${e.session_id ?? "?"}|Prompt|cold-cache`;
+  const prior = state[key];
+  if (prior && now - prior < DELAI_REPLI_MS) return { action: "fallback", key };
+  const p = requestPrice(modelKey(r.model), r.context);
+  const cost = p ? ` \u2248 $${(r.context * (r.oneHour ? 2 * p.input : p.cacheWrite5m) / 1e6).toFixed(2)} on ${p.label}` : "";
+  const min = Math.round(idle / 6e4);
+  const ago = min < 120 ? `${min} min` : min < 2880 ? `${Math.round(min / 60)} h` : `${Math.round(min / 1440)} days`;
+  return { action: "refused", key, message: `token-eco: the prompt cache of this session has expired (last reply ${ago} ago). Sending now re-writes the whole context: about ${Math.round(r.context / 1e3)}K tokens${cost}. New task: /clear first, then send it (only the small starting context is written). Same task: send your message again to go on (/compact first costs about as much now, but makes the next turns cheaper). To turn this off: "cacheWarning": { "mode": "off" } in ~/.token-eco/config.json.` };
+}
+function loadState(now) {
+  const file = join4(dataDir(), "hook-state.json");
+  let state = {};
+  try {
+    state = JSON.parse(readFileSync3(file, "utf8"));
+  } catch {
+  }
+  for (const [k, t] of Object.entries(state)) if (now - t > DELAI_REPLI_MS) delete state[k];
+  return { file, state };
+}
 async function main() {
   let raw = "";
   for await (const chunk of process.stdin) raw += chunk;
@@ -1303,6 +1393,19 @@ async function main() {
   const config = readConfig();
   if (e.hook_event_name === "SessionStart" || e.hook_event_name === "SubagentStart") {
     if (config.hook.mode !== "off") process.stdout.write(guidanceOutput(e.hook_event_name));
+    return;
+  }
+  if (e.hook_event_name === "UserPromptSubmit") {
+    const t = Date.now(), s = loadState(t), d2 = coldPrompt(e, config, s.state, t);
+    if (d2.action !== "refused" && d2.action !== "fallback") return;
+    if (d2.action === "fallback") delete s.state[d2.key];
+    else s.state[d2.key] = t;
+    writeFileSync3(s.file, JSON.stringify(s.state));
+    try {
+      recordRedirect(e.session_id ?? "", "Prompt", "cold-cache", d2.action);
+    } catch {
+    }
+    if (d2.action === "refused") process.stdout.write(JSON.stringify({ decision: "block", reason: d2.message }));
     return;
   }
   const runJs = join4(dirname2(process.argv[1]), "run.js");
@@ -1368,9 +1471,11 @@ if (process.argv[1] && /hook\.(ts|js)$/.test(process.argv[1])) {
 }
 export {
   catTargets,
+  coldPrompt,
   countLines,
   decide,
   decompose,
+  lastReply,
   readRules,
   ruleMatches,
   splitCompound

@@ -9,7 +9,7 @@
  *   Safety net: the SAME call repeated within 10 minutes goes through.
  * Any internal error lets the call through: the hook never blocks.
  */
-import { readFileSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, openSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, extname, isAbsolute, join } from "node:path";
 import { dataDir, readConfig, type Config } from "./config.ts";
@@ -19,7 +19,8 @@ import { outline } from "./tools/outline.ts";
 import { nativeReadChars, splitLines } from "./types.ts";
 import { CHARS_PER_TOKEN, estimateTokens } from "./tokens.ts";
 import { guidanceOutput } from "./guidance.ts";
-import { modelTier } from "./pricing.ts";
+import { modelTier, requestPrice } from "./pricing.ts";
+import { modelKey } from "./sessions.ts";
 
 export interface HookInput {
   hook_event_name?: string;
@@ -28,6 +29,9 @@ export interface HookInput {
   tool_input?: Record<string, unknown>;
   cwd?: string;
   permission_mode?: string;
+  /** UserPromptSubmit only. */
+  transcript_path?: string;
+  prompt?: string;
 }
 export type State = Record<string, number>;
 export type Decision =
@@ -270,6 +274,70 @@ function measureRead(e: HookInput, file: string, returned: number, native: numbe
     details: { file } });
 }
 
+export interface LastReply { at: number; context: number; model: string; oneHour: boolean }
+
+/** Last reply of the main thread, read from the END of the transcript (it can weigh tens of MB: only the tail is
+ *  read). null when there is none, or after a compaction: the context then restarts small. */
+export function lastReply(transcript: string, tailBytes = 2_000_000): LastReply | null {
+  let text = "";
+  try {
+    const size = statSync(transcript).size, len = Math.min(size, tailBytes), buf = Buffer.alloc(len);
+    const fd = openSync(transcript, "r");
+    try { readSync(fd, buf, 0, len, size - len); } finally { closeSync(fd); }
+    text = buf.toString("utf8");
+  } catch { return null; }
+  const lines = text.split("\n");
+  let found: LastReply | null = null;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (!lines[i]) continue;
+    let o: any;
+    try { o = JSON.parse(lines[i]); } catch { continue; } // first line of the tail: cut in the middle
+    if (o.isSidechain) continue;
+    if (!found && ((o.type === "system" && o.subtype === "compact_boundary") || o.isCompactSummary)) return null;
+    const u = o.type === "assistant" && o.message?.model !== "<synthetic>" ? o.message?.usage : null;
+    if (!u || !o.timestamp) continue;
+    found ??= { at: Date.parse(o.timestamp), model: String(o.message.model ?? ""), oneHour: false,
+      context: (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.output_tokens ?? 0) };
+    // Which cache this session writes to (it sets the price of a re-write): the latest turn that wrote tells.
+    if (u.cache_creation?.ephemeral_1h_input_tokens) { found.oneHour = true; break; }
+    if (u.cache_creation?.ephemeral_5m_input_tokens) break;
+  }
+  return found;
+}
+
+/** A prompt typed in an interactive session whose prompt cache has expired: the next request re-writes the whole
+ *  context at the cache-write price. Held back once with the figures; the user decides (/clear, or send again).
+ *  Never in headless / SDK runs (nobody reads the message), nor for slash commands. */
+export function coldPrompt(e: HookInput, config: Config, state: State, now = Date.now(),
+  entrypoint = process.env.CLAUDE_CODE_ENTRYPOINT, reply: (file: string) => LastReply | null = lastReply): Decision {
+  const w = config.cacheWarning;
+  if (!w || w.mode === "off" || entrypoint !== "cli" || !e.transcript_path || /^\s*\//.test(e.prompt ?? "")) return { action: "pass" };
+  const r = reply(e.transcript_path);
+  if (!r || !Number.isFinite(r.at)) return { action: "pass" };
+  const idle = now - r.at;
+  if (idle < Math.max(w.idleMinutes, 5) * 60_000 || r.context < w.minTokens) return { action: "pass" };
+  const key = `${e.session_id ?? "?"}|Prompt|cold-cache`;
+  const prior = state[key];
+  if (prior && now - prior < DELAI_REPLI_MS) return { action: "fallback", key };
+  const p = requestPrice(modelKey(r.model), r.context);
+  const cost = p ? ` ≈ $${((r.context * (r.oneHour ? 2 * p.input : p.cacheWrite5m)) / 1e6).toFixed(2)} on ${p.label}` : "";
+  const min = Math.round(idle / 60_000);
+  const ago = min < 120 ? `${min} min` : min < 2880 ? `${Math.round(min / 60)} h` : `${Math.round(min / 1440)} days`;
+  return { action: "refused", key, message: `token-eco: the prompt cache of this session has expired (last reply ${ago} ago). `
+    + `Sending now re-writes the whole context: about ${Math.round(r.context / 1000)}K tokens${cost}. `
+    + "New task: /clear first, then send it (only the small starting context is written). "
+    + "Same task: send your message again to go on (/compact first costs about as much now, but makes the next turns cheaper). "
+    + 'To turn this off: "cacheWarning": { "mode": "off" } in ~/.token-eco/config.json.' };
+}
+
+function loadState(now: number): { file: string; state: State } {
+  const file = join(dataDir(), "hook-state.json");
+  let state: State = {};
+  try { state = JSON.parse(readFileSync(file, "utf8")); } catch { /* first call */ }
+  for (const [k, t] of Object.entries(state)) if (now - t > DELAI_REPLI_MS) delete state[k];
+  return { file, state };
+}
+
 async function main(): Promise<void> {
   let raw = "";
   for await (const chunk of process.stdin) raw += chunk;
@@ -277,6 +345,15 @@ async function main(): Promise<void> {
   const config = readConfig();
   if (e.hook_event_name === "SessionStart" || e.hook_event_name === "SubagentStart") {
     if (config.hook.mode !== "off") process.stdout.write(guidanceOutput(e.hook_event_name));
+    return;
+  }
+  if (e.hook_event_name === "UserPromptSubmit") {
+    const t = Date.now(), s = loadState(t), d = coldPrompt(e, config, s.state, t);
+    if (d.action !== "refused" && d.action !== "fallback") return;
+    if (d.action === "fallback") delete s.state[d.key]; else s.state[d.key] = t;
+    writeFileSync(s.file, JSON.stringify(s.state));
+    try { recordRedirect(e.session_id ?? "", "Prompt", "cold-cache", d.action); } catch { /* never blocking */ }
+    if (d.action === "refused") process.stdout.write(JSON.stringify({ decision: "block", reason: d.message }));
     return;
   }
   const runJs = join(dirname(process.argv[1]), "run.js");

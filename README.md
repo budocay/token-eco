@@ -9,6 +9,9 @@ achieve). It brings:
 - a short **session guidance** (SessionStart hook) so the default agent uses them and batches its calls;
 - an opt-in strict agent `eco` (plus `eco-explore`, a cheap read-only explorer on Haiku);
 - a **PreToolUse hook** for every agent: compact Bash output, expensive Read/Grep calls redirected;
+- a **warning before an expensive resume**: in an interactive session, a message sent more than an hour after the
+  last reply on a context above 100K tokens is held back once, with the cost of re-writing the expired prompt cache
+  (`/clear` for a new task, or send it again to go on);
 - a **local web dashboard**, per project, and a terminal summary of the (**estimated**) savings.
 
 ## MCP tools
@@ -158,6 +161,8 @@ Everything lives in `~/.token-eco/` (override with `TOKEN_ECO_HOME`):
 - `config.json`: `model` (a key of `pricing.ts`, e.g. `claude-opus-5.5`, or `auto`), `laterTurns`, `port`,
   `excludeProjects`, `hook: { mode: "redirect" | "off", lineThreshold: 300 }`, `lang` (`auto` | `en` | `fr`: language
   of `/eco-stats` and the status line; `auto` follows `LANG`). Older keys are migrated automatically.
+  `cacheWarning: { mode: "block" | "off", idleMinutes: 60, minTokens: 100000 }`: the warning before a message sent
+  on an expired prompt cache (never in `claude -p` or SDK runs, never for slash commands).
   `subagents: { maxExplicitModel: "" | "haiku" | "sonnet" | "opus" }` (default `""` = off): an explicit `model`
   in a subagent launch overrides both the agent's own `model:` and `CLAUDE_CODE_SUBAGENT_MODEL`; with a cap, the
   hook drops any explicit model above it, so those two settings apply again (an agent declared `model: opus` stays
@@ -184,6 +189,7 @@ including when the plugin does not help):
 | 0.7.8 | 2026-11-25 | subagent models, optional cap | 55 of 283 launches forced a model; re-priced saving $354 / 30 days; long task with Sonnet vs Opus subagents: same success, $1.17 vs $3.88 |
 | 0.7.9-0.7.13 | 2026-12 | stats period and trend, Opus 5.6 / Sonnet 5.6 prices, image reads out of the coverage, Bash file reads counted | real usage, 30 days, $1,614: coverage 100% (main), 58% (subagents; 35% while screenshots counted as built-in reads); avoided $58.65 = 3.6% (est.); 5,262 Bash calls read or searched files without token-eco (about a third of all Bash output); cost per turn +28% vs the 30 days before (3 project/model pairs, tasks differ) |
 | 0.7.13 | 2026-12-22 | A/B bench on the current models | 5 short tasks × 3 trials: cost −8% (Sonnet 5.6), −8% (Opus 5.6), **−13%** (Fable 5.2); tokens −21% / −27% / −28% |
+| 0.7.14 | 2026-12-22 | warning before a message on an expired prompt cache | effect not measured yet; what it targets: $129 of cache re-writes in 30 days, 81 of 94 after more than 1 h |
 
 **Offline** (`cd server && npm run bench`, free → `server/bench/RESULTS.md`): tool output compared with the real syntax
 tree (TypeScript compiler, Python `ast`) on zod, ajv, the MCP SDK and the Python stdlib (~260 files, 2,600 symbols):

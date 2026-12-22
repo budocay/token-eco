@@ -35,6 +35,9 @@ export interface Config {
   /** maxExplicitModel: an explicit `model` above this tier in a subagent launch is dropped by the hook, so the
    *  agent's own `model:` or CLAUDE_CODE_SUBAGENT_MODEL applies again. "" = off. */
   subagents: { maxExplicitModel: "" | "haiku" | "sonnet" | "opus" };
+  /** UserPromptSubmit hook: a prompt sent after `idleMinutes` without a reply, in an interactive session whose
+   *  context is above `minTokens`, is held back once with the cost of re-writing the expired cache. */
+  cacheWarning: { mode: "block" | "off"; idleMinutes: number; minTokens: number };
   /** Language of the terminal texts (/eco-stats, status line): "auto" = from LANG / LC_ALL. */
   lang: "auto" | "en" | "fr";
 }
@@ -53,6 +56,7 @@ export const DEFAULT_CONFIG: Config = {
   // 9600 tokens × 2.5 chars = 24K characters: the size threshold validated by the adoption bench (was 6000 × 4).
   hook: { mode: "redirect", lineThreshold: 300, minTokens: 9600 },
   subagents: { maxExplicitModel: "" },
+  cacheWarning: { mode: "block", idleMinutes: 60, minTokens: 100_000 },
   lang: "auto",
 };
 
@@ -78,6 +82,11 @@ export function readConfig(): Config {
       port: Number.isFinite(c.port) ? c.port : DEFAULT_CONFIG.port,
       hook,
       subagents: { maxExplicitModel: ["haiku", "sonnet", "opus"].includes(c.subagents?.maxExplicitModel) ? c.subagents.maxExplicitModel : "" },
+      cacheWarning: {
+        mode: c.cacheWarning?.mode === "off" ? "off" : "block",
+        idleMinutes: Number.isFinite(c.cacheWarning?.idleMinutes) ? c.cacheWarning.idleMinutes : DEFAULT_CONFIG.cacheWarning.idleMinutes,
+        minTokens: Number.isFinite(c.cacheWarning?.minTokens) ? c.cacheWarning.minTokens : DEFAULT_CONFIG.cacheWarning.minTokens,
+      },
       lang: c.lang === "en" || c.lang === "fr" ? c.lang : "auto",
     };
     if (old) writeFileSync(f, JSON.stringify(cfg, null, 2) + "\n");

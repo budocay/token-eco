@@ -9,6 +9,9 @@ obtient et n'obtient pas). Il apporte :
 - une courte **consigne de session** (hook SessionStart) pour que l'agent par défaut les utilise et groupe ses appels ;
 - un agent strict optionnel `eco` (plus `eco-explore`, un explorateur en lecture seule peu coûteux, sur Haiku) ;
 - un **hook PreToolUse** pour tous les agents : sorties Bash compactées, appels Read/Grep coûteux redirigés ;
+- un **avertissement avant une reprise coûteuse** : en session interactive, un message envoyé plus d'une heure après
+  la dernière réponse, sur un contexte de plus de 100K tokens, est retenu une fois avec le coût de réécriture du cache
+  de prompt expiré (`/clear` pour une nouvelle tâche, ou renvoyer le message pour continuer) ;
 - un **dashboard web local**, par projet, et un résumé dans le terminal des économies (**estimées**).
 
 ## Outils MCP
@@ -166,6 +169,8 @@ Tout est dans `~/.token-eco/` (modifiable avec `TOKEN_ECO_HOME`) :
 - `config.json` : `model` (une clé de `pricing.ts`, ex. `claude-opus-5.5`, ou `auto`), `laterTurns`, `port`,
   `excludeProjects`, `hook: { mode: "redirect" | "off", lineThreshold: 300 }`, `lang` (`auto` | `en` | `fr` : langue de
   `/eco-stats` et de la barre d'état ; `auto` suit `LANG`). Les anciennes clés sont migrées automatiquement.
+  `cacheWarning: { mode: "block" | "off", idleMinutes: 60, minTokens: 100000 }` : l'avertissement avant un message
+  envoyé sur un cache de prompt expiré (jamais en `claude -p` ni via le SDK, jamais pour les commandes slash).
   `subagents: { maxExplicitModel: "" | "haiku" | "sonnet" | "opus" }` (défaut `""` = désactivé) : un `model`
   explicite au lancement d'un sous-agent passe avant le `model:` de l'agent et avant `CLAUDE_CODE_SUBAGENT_MODEL` ;
   avec un plafond, le hook retire tout modèle explicite au-dessus, et ces deux réglages s'appliquent de nouveau (un
@@ -192,6 +197,7 @@ mesuré, y compris quand le plugin n'aide pas) :
 | 0.7.8 | 2026-11-25 | modèles des sous-agents, plafond optionnel | 55 lancements sur 283 forçaient un modèle ; économie re-chiffrée 354 $ / 30 jours ; tâche longue avec sous-agents Sonnet ou Opus : même réussite, 1,17 $ contre 3,88 $ |
 | 0.7.9-0.7.13 | 2026-12 | période des stats et tendance, prix Opus 5.6 / Sonnet 5.6, lectures d'images sorties de la couverture, lectures de fichiers par Bash comptées | usage réel, 30 jours, 1 614 $ : couverture 100 % (principal), 58 % (sous-agents ; 35 % tant que les captures d'écran comptaient comme lectures natives) ; « évité » 58,65 $ = 3,6 % (est.) ; 5 262 appels Bash ont lu ou fouillé des fichiers sans token-eco (environ un tiers de toute la sortie Bash) ; coût par tour +28 % par rapport aux 30 jours d'avant (3 couples projet/modèle, tâches différentes) |
 | 0.7.13 | 2026-12-22 | banc A/B sur les modèles actuels | 5 tâches courtes × 3 essais : coût −8 % (Sonnet 5.6), −8 % (Opus 5.6), **−13 %** (Fable 5.2) ; tokens −21 % / −27 % / −28 % |
+| 0.7.14 | 2026-12-22 | avertissement avant un message sur un cache de prompt expiré | effet pas encore mesuré ; ce qu'il vise : 129 $ de réécritures de cache en 30 jours, 81 sur 94 après plus d'une heure |
 
 **Hors ligne** (`cd server && npm run bench`, gratuit → `server/bench/RESULTS.md`) : sortie des outils comparée au vrai
 arbre syntaxique (compilateur TypeScript, `ast` Python) sur zod, ajv, le SDK MCP et la stdlib Python (~260 fichiers,

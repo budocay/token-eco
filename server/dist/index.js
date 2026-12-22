@@ -7347,6 +7347,11 @@ function readConfig() {
       port: Number.isFinite(c.port) ? c.port : DEFAULT_CONFIG.port,
       hook,
       subagents: { maxExplicitModel: ["haiku", "sonnet", "opus"].includes(c.subagents?.maxExplicitModel) ? c.subagents.maxExplicitModel : "" },
+      cacheWarning: {
+        mode: c.cacheWarning?.mode === "off" ? "off" : "block",
+        idleMinutes: Number.isFinite(c.cacheWarning?.idleMinutes) ? c.cacheWarning.idleMinutes : DEFAULT_CONFIG.cacheWarning.idleMinutes,
+        minTokens: Number.isFinite(c.cacheWarning?.minTokens) ? c.cacheWarning.minTokens : DEFAULT_CONFIG.cacheWarning.minTokens
+      },
       lang: c.lang === "en" || c.lang === "fr" ? c.lang : "auto"
     };
     if (old) writeFileSync(f, JSON.stringify(cfg, null, 2) + "\n");
@@ -7383,6 +7388,7 @@ var init_config = __esm({
       // 9600 tokens × 2.5 chars = 24K characters: the size threshold validated by the adoption bench (was 6000 × 4).
       hook: { mode: "redirect", lineThreshold: 300, minTokens: 9600 },
       subagents: { maxExplicitModel: "" },
+      cacheWarning: { mode: "block", idleMinutes: 60, minTokens: 1e5 },
       lang: "auto"
     };
     AUTO_FILE = () => join2(dataDir(), "auto-model.json");
@@ -7556,9 +7562,9 @@ function where(s = {}, extra = "1 = 1") {
   }
   return [parts.join(" AND "), params];
 }
-function redirectStats(period) {
+function redirectStats(period, prompts = false) {
   return openDb().prepare(`SELECT COALESCE(SUM(outcome = 'refused'), 0) AS refused, COALESCE(SUM(outcome = 'fallback'), 0) AS fallbacks
-    FROM redirections WHERE ${PERIODS[period]}`).get();
+    FROM redirections WHERE ${PERIODS[period]} AND tool ${prompts ? "=" : "<>"} 'Prompt'`).get();
 }
 function aggregate(period, project) {
   const [w, p] = where({ project }, PERIODS[period]);
@@ -24090,7 +24096,8 @@ function statistics(q = {}) {
     // Inside one project: its worktrees / sub-folders.
     byWorkdir: scope.project ? byWorkdir(scope).map($) : [],
     recent: recent(30, scope),
-    redirections: { day: redirectStats("day"), week: redirectStats("week"), total: redirectStats("total") }
+    redirections: { day: redirectStats("day"), week: redirectStats("week"), total: redirectStats("total") },
+    coldPrompts: { week: redirectStats("week", true), total: redirectStats("total", true) }
   };
 }
 var pct2 = (a) => a.native ? Math.round(a.saved / a.native * 100) : 0;
@@ -24185,6 +24192,10 @@ function summaryText(lang = uiLang(), days = 30) {
       `Hook: ${week.refused} built-in Read/Grep redirected, ${week.fallbacks} allowed on retry (7 days) \xB7 ${refused} / ${fallbacks} (total)`,
       `Hook : ${week.refused} Read/Grep natifs redirig\xE9s, ${week.fallbacks} autoris\xE9s \xE0 la relance (7 jours) \xB7 ${refused} / ${fallbacks} (total)`
     ),
+    ...s.coldPrompts.total.refused ? [L(
+      `Cache: ${s.coldPrompts.week.refused} prompt(s) held back on an expired cache, ${s.coldPrompts.week.fallbacks} sent again as is (7 days) \xB7 ${s.coldPrompts.total.refused} / ${s.coldPrompts.total.fallbacks} (total)`,
+      `Cache : ${s.coldPrompts.week.refused} message(s) retenu(s) sur un cache expir\xE9, ${s.coldPrompts.week.fallbacks} renvoy\xE9(s) tel(s) quel(s) (7 jours) \xB7 ${s.coldPrompts.total.refused} / ${s.coldPrompts.total.fallbacks} (total)`
+    )] : [],
     "",
     L(
       `Pricing: ${s.pricing.label}, $${s.pricing.rate.toFixed(2)}/MTok avoided (${s.pricing.formula}; prices checked ${s.pricing.checked}).`,
@@ -24200,7 +24211,7 @@ init_config();
 import { execFile } from "node:child_process";
 import { extname as extname2 } from "node:path";
 import { fileURLToPath } from "node:url";
-var server = new McpServer({ name: "token-eco", version: "0.7.13" });
+var server = new McpServer({ name: "token-eco", version: "0.7.14" });
 var ROOT = process.env.CLAUDE_PROJECT_DIR ?? process.cwd();
 function adapter(name, tool) {
   return async (args) => {

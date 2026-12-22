@@ -142,9 +142,10 @@ function where(s: Scope = {}, extra = "1 = 1"): [string, (string | number)[]] {
   return [parts.join(" AND "), params];
 }
 
-export function redirectStats(period: Period): { refused: number; fallbacks: number } {
+/** Tool calls redirected by the hook; prompts = true: prompts held back on an expired cache instead (tool 'Prompt'). */
+export function redirectStats(period: Period, prompts = false): { refused: number; fallbacks: number } {
   return openDb().prepare(`SELECT COALESCE(SUM(outcome = 'refused'), 0) AS refused, COALESCE(SUM(outcome = 'fallback'), 0) AS fallbacks
-    FROM redirections WHERE ${PERIODS[period]}`).get() as unknown as { refused: number; fallbacks: number };
+    FROM redirections WHERE ${PERIODS[period]} AND tool ${prompts ? "=" : "<>"} 'Prompt'`).get() as unknown as { refused: number; fallbacks: number };
 }
 
 export function aggregate(period: Period, project?: string): Aggregate {

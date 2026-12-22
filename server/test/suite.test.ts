@@ -154,6 +154,38 @@ test("diagnose: other main agent, no agent, subagents on built-in tools", async 
   assert.deepEqual(agentShare(rows)[0], { agent: "woz:code", sessions: 2 });
 });
 
+test("hook: a prompt on an expired cache is held back once with its cost (interactive sessions only)", async () => {
+  const { coldPrompt, lastReply } = await import("../src/hook.ts");
+  const d = await mkdtemp(join(tmpdir(), "token-eco-cold-"));
+  const t0 = Date.parse("2026-01-01T10:00:00Z"), H = 3_600_000;
+  const reply = (ts: string, read: number, extra: object = {}) => JSON.stringify({ type: "assistant", timestamp: ts, ...extra,
+    message: { id: ts, model: "claude-opus-5-6", usage: { input_tokens: 10, cache_read_input_tokens: read, cache_creation_input_tokens: 1000,
+      cache_creation: { ephemeral_1h_input_tokens: 1000, ephemeral_5m_input_tokens: 0 }, output_tokens: 50 } } });
+  const big = join(d, "big.jsonl"), small = join(d, "small.jsonl"), compacted = join(d, "compacted.jsonl");
+  await writeFile(big, [reply("2026-01-01T09:00:00Z", 5000), reply("2026-01-01T10:00:00Z", 200_000),
+    reply("2026-01-01T10:30:00Z", 9, { isSidechain: true }), JSON.stringify({ type: "system", subtype: "turn_duration" })].join("\n"));
+  await writeFile(small, reply("2026-01-01T10:00:00Z", 20_000));
+  await writeFile(compacted, [reply("2026-01-01T10:00:00Z", 200_000), JSON.stringify({ type: "system", subtype: "compact_boundary" })].join("\n"));
+  assert.deepEqual(lastReply(big), { at: t0, model: "claude-opus-5-6", oneHour: true, context: 201_060 });
+  assert.equal(lastReply(compacted), null);
+  assert.equal(lastReply(join(d, "missing.jsonl")), null);
+
+  const e = (file: string, prompt = "go on") => ({ hook_event_name: "UserPromptSubmit", session_id: "s", transcript_path: file, prompt });
+  const r = coldPrompt(e(big), DEFAULT_CONFIG, {}, t0 + 3 * H, "cli");
+  assert.equal(r.action, "refused");
+  // 201,060 tokens re-written to the 1-hour cache of Opus 5.6: 2 × $4 per MTok.
+  assert.ok(r.action === "refused" && /last reply 3 h ago/.test(r.message) && /about 201K tokens ≈ \$1\.61 on Claude Opus 5\.6/.test(r.message), JSON.stringify(r));
+  assert.equal(coldPrompt(e(big), DEFAULT_CONFIG, { "s|Prompt|cold-cache": t0 + 3 * H }, t0 + 3 * H + 5000, "cli").action, "fallback");
+  assert.equal(coldPrompt(e(big), DEFAULT_CONFIG, {}, t0 + 3 * H, "sdk-cli").action, "pass");   // headless run
+  assert.equal(coldPrompt(e(big), DEFAULT_CONFIG, {}, t0 + 3 * H, "").action, "pass");          // entrypoint unknown
+  assert.equal(coldPrompt(e(big, " /clear"), DEFAULT_CONFIG, {}, t0 + 3 * H, "cli").action, "pass"); // slash command
+  assert.equal(coldPrompt(e(big), DEFAULT_CONFIG, {}, t0 + H / 2, "cli").action, "pass");        // cache still warm
+  assert.equal(coldPrompt(e(small), DEFAULT_CONFIG, {}, t0 + 3 * H, "cli").action, "pass");      // little to re-write
+  assert.equal(coldPrompt(e(compacted), DEFAULT_CONFIG, {}, t0 + 3 * H, "cli").action, "pass");
+  assert.equal(coldPrompt(e(big), { ...DEFAULT_CONFIG, cacheWarning: { mode: "off", idleMinutes: 60, minTokens: 100_000 } }, {}, t0 + 3 * H, "cli").action, "pass");
+  await rm(d, { recursive: true, force: true });
+});
+
 test("hook: `cat big-file` in Bash handled as a full Read (shared retry state); small files, pipes, flags let through", () => {
   const cfg = { ...DEFAULT_CONFIG, hook: { mode: "redirect" as const, lineThreshold: 300 } };
   const seen: string[] = [];
