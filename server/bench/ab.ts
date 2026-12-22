@@ -3,8 +3,9 @@
  * Spends real tokens. Each trial runs on a throwaway copy of zod/src in /tmp,
  * Bash forbidden, budget capped per trial.
  *
- * Usage : node bench/ab.ts [--model sonnet] [--trials 2] [--budget 0.5] [--tasks t1,t2]
- * Output: bench/AB.md (+ raw JSON in bench/ab-raw.json)
+ * Usage : node bench/ab.ts [--model sonnet] [--trials 2] [--budget 0.5] [--tasks t1,t2] [--max-total 10] [--out name]
+ * --max-total: no run starts once the money spent plus that run's cap would pass this total (warmups included).
+ * Output: bench/AB.md (+ raw JSON in bench/ab-raw.json); with --out: AB-<name>.md and ab-raw-<name>.json
  */
 import { spawnSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
@@ -18,6 +19,9 @@ const PLUGIN = join(HERE, "../..");
 const SOURCE = join(HERE, "../node_modules/zod/src/v3");
 const arg = (name: string, def: string) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : def; };
 const MODEL = arg("model", "sonnet"), TRIALS = Number(arg("trials", "2")), BUDGET = arg("budget", "0.5");
+const MAX_TOTAL = Number(arg("max-total", "Infinity")), OUT = arg("out", "");
+/** Real cost so far (total_cost_usd of every run, warmups included; a run with no readable result counts its cap). */
+let spent = 0;
 
 interface Task {
   id: string; prompt: string; /** true = success; false or a string (= the reason) = failure. */
@@ -71,7 +75,8 @@ const TASKS: Task[] = [
       const tests = readFileSync(join(d, "test/tools.test.ts"), "utf8");
       if (!/inverse/.test(src)) return "no `inverse` in searchCompact.ts";
       if (!/inverse/.test(tests)) return "no `inverse` test in tools.test.ts";
-      const run = spawnSync("node", ["--test", "--test-timeout=20000", "test/"], { cwd: d, encoding: "utf8", timeout: 120_000 });
+      // A glob, not `test/`: recent Node versions take a bare folder for a module to run ("Cannot find module").
+      const run = spawnSync("node", ["--test", "--test-timeout=20000", "test/*.test.ts"], { cwd: d, encoding: "utf8", timeout: 120_000 });
       if (run.status === 0) return true;
       const failing = `${run.stdout}\n${run.stderr}`.split("\n").filter((l) => /^✖|Error|expected|actual/.test(l.trim())).slice(0, 6);
       return `tests fail (exit ${run.status ?? run.signal}): ${failing.join(" | ").slice(0, 400)}`;
@@ -97,14 +102,19 @@ if (!process.argv.includes("--no-warmup")) {
   for (const bash of new Set(tasks.map((t) => !!t.bash))) for (const mode of ["native", "eco"] as const) {
     const d = mkdtempSync(join(tmpdir(), "te-ab-warmup-"));
     const disallowed = [...(bash ? [] : ["Bash"]), ...(mode === "native" ? ["mcp__plugin_token-eco_token-eco"] : [])];
-    const a = ["-p", "Reply OK.", "--model", MODEL, "--output-format", "json", "--max-budget-usd", "0.2", "--dangerously-skip-permissions",
+    // The warmup writes the whole prefix to the cache: on the most expensive models that alone passes $0.20.
+    const cap = Math.max(0.2, Number(BUDGET));
+    if (spent + cap > MAX_TOTAL) { console.error(`Stopping before the warmup: --max-total ${MAX_TOTAL} $ (spent ${spent.toFixed(2)} $).`); console.log(`Spent: ${spent.toFixed(4)} $`); process.exit(3); }
+    const a = ["-p", "Reply OK.", "--model", MODEL, "--output-format", "json", "--max-budget-usd", String(cap), "--dangerously-skip-permissions",
       ...(disallowed.length ? ["--disallowedTools", ...disallowed] : []), ...(mode === "eco" ? ["--plugin-dir", PLUGIN, "--agent", "token-eco:eco"] : [])];
     process.stdout.write(`warmup ${mode}${bash ? " +bash" : ""}… `);
     const w = spawnSync("claude", a, { cwd: d, encoding: "utf8", timeout: 120_000, env: { ...process.env, TOKEN_ECO_HOME: HOME_NATIVE } });
     rmSync(d, { recursive: true, force: true });
     let res: any = null;
     try { res = JSON.parse(w.stdout); } catch { /* not JSON: reported below */ }
+    spent += res ? Number(res.total_cost_usd ?? 0) : cap;
     if (!res || res.is_error || res.subtype !== "success") {
+      console.log(`Spent: ${spent.toFixed(4)} $`);
       console.error(`FAILED\nClaude Code is not usable right now: ${res ? `${res.subtype}: ${res.result}` : (w.stderr || w.stdout || w.error?.message || "no output").slice(0, 400)}`);
       process.exit(1);
     }
@@ -116,6 +126,11 @@ let infraErrors = 0;
 outer: for (const t of tasks) {
   for (let n = 0; n < TRIALS; n++) {
     for (const mode of ["native", "eco"] as const) {
+      const runCap = Number(t.budget ?? BUDGET);
+      if (spent + runCap > MAX_TOTAL) {
+        console.log(`\nStopping: --max-total ${MAX_TOTAL} $ would be passed (spent ${spent.toFixed(2)} $, next run capped at ${runCap} $).`);
+        break outer;
+      }
       const folder = mkdtempSync(join(tmpdir(), "te-ab-"));
       if (t.prepare) t.prepare(folder); else cpSync(SOURCE, folder, { recursive: true });
       // SEALED native even if the plugin is installed on the account: token-eco tools disallowed
@@ -173,6 +188,7 @@ outer: for (const t of tasks) {
           error: (r.stderr || r.stdout || String(e)).slice(0, 300) });
       }
       const last = trials[trials.length - 1];
+      spent += last.cost || (last.error ? runCap : 0);
       console.log(last.error ? `ERROR (excluded) ${last.error}`
         : `${last.ok ? "OK" : `FAILED (${last.why})`} ${last.cost.toFixed(4)} $ [${last.tools}]`);
       rmSync(folder, { recursive: true, force: true });
@@ -202,7 +218,7 @@ const valid = (m: string) => trials.filter((e) => e.mode === m && !e.error && !c
 const totalNative = tasks.reduce((s, t) => s + avg(valid("native").filter((e) => e.task === t.id).map((e) => e.cost)), 0);
 const totalE = tasks.reduce((s, t) => s + avg(valid("eco").filter((e) => e.task === t.id).map((e) => e.cost)), 0);
 lines.push(`| **Total** | ${totalNative.toFixed(4)} $ | ${totalE.toFixed(4)} $ | **${totalNative ? (((totalE - totalNative) / totalNative) * 100).toFixed(0) : "–"} %** | | | | | |`);
-const suffix = choice ? `-${choice.replace(/[^\w]+/g, "_")}` : "";
+const suffix = OUT ? `-${OUT.replace(/[^\w.-]+/g, "_")}` : choice ? `-${choice.replace(/[^\w]+/g, "_")}` : "";
 const report = `# Real A/B benchmark (headless Claude Code)
 
 Model: ${MODEL} · ${TRIALS} trial(s) per task and per mode · corpus: zod/src/v3 (t1-t4), server/ with its tests (t5) · ${new Date().toISOString().slice(0, 10)}
@@ -220,3 +236,4 @@ Few trials = high variance: do not over-read a gap of a few %.
 writeFileSync(join(HERE, `AB${suffix}.md`), report);
 writeFileSync(join(HERE, `ab-raw${suffix}.json`), JSON.stringify(trials, null, 2));
 console.log("\n" + report);
+console.log(`Spent: ${spent.toFixed(4)} $`);

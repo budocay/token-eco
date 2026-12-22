@@ -183,6 +183,7 @@ including when the plugin does not help):
 | 0.7.7 | 2026-11-24 | calls counted once across overlapping sessions | "avoided" shown $88.50 → $62.10 (2.6% of the bill) |
 | 0.7.8 | 2026-11-25 | subagent models, optional cap | 55 of 283 launches forced a model; re-priced saving $354 / 30 days; long task with Sonnet vs Opus subagents: same success, $1.17 vs $3.88 |
 | 0.7.9-0.7.13 | 2026-12 | stats period and trend, Opus 5.6 / Sonnet 5.6 prices, image reads out of the coverage, Bash file reads counted | real usage, 30 days, $1,614: coverage 100% (main), 58% (subagents; 35% while screenshots counted as built-in reads); avoided $58.65 = 3.6% (est.); 5,262 Bash calls read or searched files without token-eco (about a third of all Bash output); cost per turn +28% vs the 30 days before (3 project/model pairs, tasks differ) |
+| 0.7.13 | 2026-12-22 | A/B bench on the current models | 5 short tasks × 3 trials: cost −8% (Sonnet 5.6), −8% (Opus 5.6), **−13%** (Fable 5.2); tokens −21% / −27% / −28% |
 
 **Offline** (`cd server && npm run bench`, free → `server/bench/RESULTS.md`): tool output compared with the real syntax
 tree (TypeScript compiler, Python `ast`) on zod, ajv, the MCP SDK and the Python stdlib (~260 files, 2,600 symbols):
@@ -213,6 +214,22 @@ cold-cache bias, now removed by an uncounted warmup; `--no-warmup` to skip it). 
 The gain comes from fewer turns (one `search` + one `read` + one `edit` instead of Grep, Read, several Edit), not
 from smaller results. Floor ≈ −10% on short tasks: ~32K tokens of fixed prompt per run. 4 trials: a gap of a few %
 is noise.
+
+**Current models** (2026-12-22, v0.7.13, t1-t5, 3 trials per task and per mode: 90 runs, no error, no contaminated
+native run, $37.69 spent with the warmups; `--max-total` stops the bench before a total spend). Cost = sum over the
+5 tasks of the mean cost of a run:
+
+| Model | Native cost | Eco cost | Delta | Tokens native / eco | Success t1-t4 |
+|---|---|---|---|---|---|
+| Sonnet 5.6 | $0.849 | $0.779 | **−8%** | 722K / 569K (−21%) | 12/12 · 12/12 |
+| Opus 5.6 | $1.702 | $1.567 | **−8%** | 708K / 517K (−27%) | 12/12 · 12/12 |
+| Fable 5.2 | $3.543 | $3.080 | **−13%** | 779K / 561K (−28%) | 12/12 · 12/12 |
+
+Eco is cheaper in each of the 15 task × model cells (−4% to −15%); permutation test stratified by task: p < 0.001
+for each model. Limits: 3 trials, short tasks (2 to 10 turns) where the fixed prompt weighs the most, which is why
+−21% to −28% of tokens only gives −8% to −13% of cost. The success of t5 was not verified in either mode: the bench
+check ran `node --test test/`, which recent Node versions reject (fixed after this run), so t5 counts for its cost
+only. These are short scripted tasks, not real sessions: see "Real usage" below for those.
 
 **Real sessions** (`node bench/session-cost.ts <dir> <dir>… [--latest] [--cold]`: real cost from the Claude Code
 session logs, subagents included; `--cold` removes the warm-cache bias of the first turn). A 6-step session on

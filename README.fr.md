@@ -191,6 +191,7 @@ mesuré, y compris quand le plugin n'aide pas) :
 | 0.7.7 | 2026-11-24 | appels comptés une fois entre sessions qui se chevauchent | « évité » affiché 88,50 $ → 62,10 $ (2,6 % de la facture) |
 | 0.7.8 | 2026-11-25 | modèles des sous-agents, plafond optionnel | 55 lancements sur 283 forçaient un modèle ; économie re-chiffrée 354 $ / 30 jours ; tâche longue avec sous-agents Sonnet ou Opus : même réussite, 1,17 $ contre 3,88 $ |
 | 0.7.9-0.7.13 | 2026-12 | période des stats et tendance, prix Opus 5.6 / Sonnet 5.6, lectures d'images sorties de la couverture, lectures de fichiers par Bash comptées | usage réel, 30 jours, 1 614 $ : couverture 100 % (principal), 58 % (sous-agents ; 35 % tant que les captures d'écran comptaient comme lectures natives) ; « évité » 58,65 $ = 3,6 % (est.) ; 5 262 appels Bash ont lu ou fouillé des fichiers sans token-eco (environ un tiers de toute la sortie Bash) ; coût par tour +28 % par rapport aux 30 jours d'avant (3 couples projet/modèle, tâches différentes) |
+| 0.7.13 | 2026-12-22 | banc A/B sur les modèles actuels | 5 tâches courtes × 3 essais : coût −8 % (Sonnet 5.6), −8 % (Opus 5.6), **−13 %** (Fable 5.2) ; tokens −21 % / −27 % / −28 % |
 
 **Hors ligne** (`cd server && npm run bench`, gratuit → `server/bench/RESULTS.md`) : sortie des outils comparée au vrai
 arbre syntaxique (compilateur TypeScript, `ast` Python) sur zod, ajv, le SDK MCP et la stdlib Python (~260 fichiers,
@@ -223,6 +224,23 @@ v0.4.1, 4 essais chacun :
 Le gain vient de tours en moins (un `search` + un `read` + un `edit` au lieu de Grep, Read et plusieurs Edit), pas de
 résultats plus petits. Plancher ≈ −10 % sur les tâches courtes : ~32K tokens de prompt fixe par run. 4 essais : un écart
 de quelques % n'est que du bruit.
+
+**Modèles actuels** (2026-12-22, v0.7.13, t1-t5, 3 essais par tâche et par mode : 90 runs, aucune erreur, aucun run
+natif contaminé, 37,69 $ dépensés échauffements compris ; `--max-total` arrête le banc avant une dépense totale).
+Coût = somme sur les 5 tâches du coût moyen d'un run :
+
+| Modèle | Coût natif | Coût eco | Écart | Tokens natif / eco | Réussite t1-t4 |
+|---|---|---|---|---|---|
+| Sonnet 5.6 | 0,849 $ | 0,779 $ | **−8 %** | 722K / 569K (−21 %) | 12/12 · 12/12 |
+| Opus 5.6 | 1,702 $ | 1,567 $ | **−8 %** | 708K / 517K (−27 %) | 12/12 · 12/12 |
+| Fable 5.2 | 3,543 $ | 3,080 $ | **−13 %** | 779K / 561K (−28 %) | 12/12 · 12/12 |
+
+Eco est moins cher dans chacune des 15 cases tâche × modèle (−4 % à −15 %) ; test de permutation stratifié par
+tâche : p < 0,001 pour chaque modèle. Limites : 3 essais, tâches courtes (2 à 10 tours) où le prompt fixe pèse le
+plus, d'où −21 % à −28 % de tokens pour seulement −8 % à −13 % de coût. La réussite de t5 n'a été vérifiée dans aucun
+des deux modes : le contrôle du banc lançait `node --test test/`, que les versions récentes de Node refusent (corrigé
+après ce run) ; t5 ne compte donc que pour son coût. Ce sont des tâches courtes et scriptées, pas des sessions
+réelles : pour celles-ci, voir l'usage réel plus bas.
 
 **Sessions réelles** (`node bench/session-cost.ts <dir> <dir>… [--latest] [--cold]` : coût réel d'après les logs de
 session Claude Code, sous-agents compris ; `--cold` retire le biais du cache chaud au premier tour). Une session en
