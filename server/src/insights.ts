@@ -122,7 +122,7 @@ export function claudeEnv(home = process.env.CLAUDE_CONFIG_DIR ?? join(homedir()
   return Object.fromEntries(keys.map((k) => [k, process.env[k] ?? env[k]]).filter(([, v]) => v));
 }
 
-const CHEAP_SUB = "claude-sonnet-5.5";
+const CHEAP_SUB = "claude-sonnet-5.6";
 const priceRaw = (r: RawTokens, key: string) => {
   const p = PRICES[key];
   return p ? (r.input * p.input + r.write5m * p.cacheWrite5m + r.write1h * 2 * p.input + r.read * p.cacheRead + r.output * p.output) / 1e6 : 0;
@@ -155,7 +155,7 @@ export function levers(list: SessionTotals[], env = claudeEnv()) {
 }
 
 const JUDGMENT = /secur|review|architect|audit/i;
-const ROLE_MODEL = { "read-only": "claude-haiku-5.5", work: "claude-sonnet-5.5", judgment: "claude-sonnet-5.5" } as const;
+const ROLE_MODEL = { "read-only": "claude-haiku-5.5", work: "claude-sonnet-5.6", judgment: "claude-sonnet-5.6" } as const;
 
 /** Per subagent type: what it really ran on, how often its launch forced a model, and the cheaper model its role
  *  suggests (no edit and no Bash → Haiku; the rest → Sonnet). Role-based only: answer quality is not measured. */

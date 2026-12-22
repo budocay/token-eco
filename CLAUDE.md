@@ -22,7 +22,7 @@ read its top section first when resuming work.
   - `db.ts` — SQLite (`node:sqlite`) in `~/.token-eco/eco.db`; `project.ts` groups worktrees under the main repo.
   - `sessions.ts`, `insights.ts`, `audit.ts`, `stats.ts` — real costs and tool coverage from the Claude Code logs.
   - `web.ts` + `public/index.html` — dashboard on `127.0.0.1:4777`. `cli.ts` — `stats|statusline|dashboard|serve|stop`.
-  - `config.ts`, `pricing.ts`, `tokens.ts` (1 token ≈ 4 chars, the single place to change), `types.ts` (`ToolResult`).
+  - `config.ts`, `pricing.ts`, `tokens.ts` (1 token ≈ 2.5 chars, the single place to change), `types.ts` (`ToolResult`).
 - `server/bench/` — offline accuracy bench, paid A/B and adoption benches, session cost from logs.
 - `server/dist/` — committed esbuild bundles; the installed plugin runs from them.
 

@@ -28,7 +28,7 @@ var PRICES_CHECKED, PRICES_SOURCE, PRICES, DEFAULT_MODEL, modelTier;
 var init_pricing = __esm({
   "src/pricing.ts"() {
     "use strict";
-    PRICES_CHECKED = "2026-11-24";
+    PRICES_CHECKED = "2026-12-22";
     PRICES_SOURCE = "https://platform.claude.com/docs/en/about-claude/pricing";
     PRICES = {
       "claude-fable-5.2": { label: "Claude Fable 5.2", input: 8, cacheWrite5m: 10, cacheRead: 0.2, output: 40 },
@@ -37,12 +37,14 @@ var init_pricing = __esm({
       "claude-mythos-5.2": { label: "Claude Mythos 5.2", input: 8, cacheWrite5m: 10, cacheRead: 0.2, output: 40 },
       "claude-mythos-5.1": { label: "Claude Mythos 5.1", input: 10, cacheWrite5m: 12.5, cacheRead: 0.25, output: 50 },
       "claude-mythos-5": { label: "Claude Mythos 5", input: 10, cacheWrite5m: 12.5, cacheRead: 1, output: 50 },
+      "claude-opus-5.6": { label: "Claude Opus 5.6", input: 4, cacheWrite5m: 5, cacheRead: 0.2, output: 20 },
       "claude-opus-5.5": { label: "Claude Opus 5.5", input: 4, cacheWrite5m: 5, cacheRead: 0.2, output: 20 },
       "claude-opus-5": { label: "Claude Opus 5", input: 5, cacheWrite5m: 6.25, cacheRead: 0.5, output: 25 },
       "claude-opus-4.8": { label: "Claude Opus 4.8", input: 5, cacheWrite5m: 6.25, cacheRead: 0.5, output: 25 },
       "claude-opus-4.7": { label: "Claude Opus 4.7", input: 5, cacheWrite5m: 6.25, cacheRead: 0.5, output: 25 },
       "claude-opus-4.6": { label: "Claude Opus 4.6", input: 5, cacheWrite5m: 6.25, cacheRead: 0.5, output: 25 },
       "claude-opus-4.5": { label: "Claude Opus 4.5", input: 5, cacheWrite5m: 6.25, cacheRead: 0.5, output: 25 },
+      "claude-sonnet-5.6": { label: "Claude Sonnet 5.6", input: 2, cacheWrite5m: 2.5, cacheRead: 0.1, output: 10 },
       "claude-sonnet-5.5": { label: "Claude Sonnet 5.5", input: 2, cacheWrite5m: 2.5, cacheRead: 0.1, output: 10 },
       "claude-sonnet-5": { label: "Claude Sonnet 5", input: 2, cacheWrite5m: 2.5, cacheRead: 0.2, output: 10 },
       "claude-sonnet-4.6": { label: "Claude Sonnet 4.6", input: 3, cacheWrite5m: 3.75, cacheRead: 0.3, output: 15 },
@@ -995,13 +997,13 @@ var init_insights = __esm({
     isBench = (project, cfg) => cfg.excludeProjects.some((p) => p && project.includes(p));
     pct = (c) => c.eco + c.native ? c.eco / (c.eco + c.native) : null;
     usesEco = (r) => r.main.eco + r.sub.eco + r.bash.compacted > 0;
-    CHEAP_SUB = "claude-sonnet-5.5";
+    CHEAP_SUB = "claude-sonnet-5.6";
     priceRaw = (r, key) => {
       const p = PRICES[key];
       return p ? (r.input * p.input + r.write5m * p.cacheWrite5m + r.write1h * 2 * p.input + r.read * p.cacheRead + r.output * p.output) / 1e6 : 0;
     };
     JUDGMENT = /secur|review|architect|audit/i;
-    ROLE_MODEL = { "read-only": "claude-haiku-5.5", work: "claude-sonnet-5.5", judgment: "claude-sonnet-5.5" };
+    ROLE_MODEL = { "read-only": "claude-haiku-5.5", work: "claude-sonnet-5.6", judgment: "claude-sonnet-5.6" };
     TREND_MIN_TURNS = 50;
     TREND_MAX_DAYS = 90;
     RECENT_DAYS = 7;

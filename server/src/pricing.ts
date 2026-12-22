@@ -1,6 +1,6 @@
 /**
  * Official Anthropic API prices, USD per million tokens (MTok).
- * Source: https://platform.claude.com/docs/en/about-claude/pricing (checked 2026-11-24).
+ * Source: https://platform.claude.com/docs/en/about-claude/pricing (checked 2026-12-22).
  * Keep the newest model of each family first: priceKey() falls back to it for unlisted versions.
  */
 export interface ModelPrice {
@@ -13,7 +13,7 @@ export interface ModelPrice {
   longPrompt?: { above: number; factor: number };
 }
 
-export const PRICES_CHECKED = "2026-11-24";
+export const PRICES_CHECKED = "2026-12-22";
 export const PRICES_SOURCE = "https://platform.claude.com/docs/en/about-claude/pricing";
 
 export const PRICES: Record<string, ModelPrice> = {
@@ -23,12 +23,14 @@ export const PRICES: Record<string, ModelPrice> = {
   "claude-mythos-5.2": { label: "Claude Mythos 5.2", input: 8, cacheWrite5m: 10, cacheRead: 0.2, output: 40 },
   "claude-mythos-5.1": { label: "Claude Mythos 5.1", input: 10, cacheWrite5m: 12.5, cacheRead: 0.25, output: 50 },
   "claude-mythos-5": { label: "Claude Mythos 5", input: 10, cacheWrite5m: 12.5, cacheRead: 1, output: 50 },
+  "claude-opus-5.6": { label: "Claude Opus 5.6", input: 4, cacheWrite5m: 5, cacheRead: 0.2, output: 20 },
   "claude-opus-5.5": { label: "Claude Opus 5.5", input: 4, cacheWrite5m: 5, cacheRead: 0.2, output: 20 },
   "claude-opus-5": { label: "Claude Opus 5", input: 5, cacheWrite5m: 6.25, cacheRead: 0.5, output: 25 },
   "claude-opus-4.8": { label: "Claude Opus 4.8", input: 5, cacheWrite5m: 6.25, cacheRead: 0.5, output: 25 },
   "claude-opus-4.7": { label: "Claude Opus 4.7", input: 5, cacheWrite5m: 6.25, cacheRead: 0.5, output: 25 },
   "claude-opus-4.6": { label: "Claude Opus 4.6", input: 5, cacheWrite5m: 6.25, cacheRead: 0.5, output: 25 },
   "claude-opus-4.5": { label: "Claude Opus 4.5", input: 5, cacheWrite5m: 6.25, cacheRead: 0.5, output: 25 },
+  "claude-sonnet-5.6": { label: "Claude Sonnet 5.6", input: 2, cacheWrite5m: 2.5, cacheRead: 0.1, output: 10 },
   "claude-sonnet-5.5": { label: "Claude Sonnet 5.5", input: 2, cacheWrite5m: 2.5, cacheRead: 0.1, output: 10 },
   "claude-sonnet-5": { label: "Claude Sonnet 5", input: 2, cacheWrite5m: 2.5, cacheRead: 0.2, output: 10 },
   "claude-sonnet-4.6": { label: "Claude Sonnet 4.6", input: 3, cacheWrite5m: 3.75, cacheRead: 0.3, output: 15 },

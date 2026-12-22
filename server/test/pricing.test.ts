@@ -8,10 +8,13 @@ test("log model ids resolve to a price (dated suffix, new models)", () => {
   assert.equal(priceFor("claude-fable-5-2")?.input, 8);
   assert.equal(priceFor("claude-opus-4-7-20260115")?.output, 25);
   assert.equal(priceFor("claude-fable-5")?.cacheRead, 1);
+  assert.equal(modelKey("claude-opus-5-6"), "claude-opus-5.6");
+  assert.equal(priceFor("claude-opus-5-6")?.output, 20);
+  assert.equal(priceFor("claude-sonnet-5-6")?.cacheRead, 0.1);
 });
 
 test("unlisted version: priced like the newest listed model of its family", () => {
-  assert.equal(priceKey("claude-opus-9.9"), "claude-opus-5.5");
+  assert.equal(priceKey("claude-opus-9.9"), "claude-opus-5.6");
   assert.equal(priceKey("claude-fable-6"), "claude-fable-5.2");
   assert.equal(priceKey("claude-unknown-1"), undefined);
   assert.equal(priceKey("gpt-5"), undefined);
@@ -79,7 +82,7 @@ test("sessions: subagent usage by type, model forced at launch, role-based sugge
   await writeFile(join(dir, "s", "subagents", "b.meta.json"), JSON.stringify({ agentType: "scout" }));
   const rows = agentModels(listSessions({ project: proj }, root));
   const backend = rows.find((r) => r.agent === "backend")!, scout = rows.find((r) => r.agent === "scout")!;
-  assert.deepEqual([backend.role, backend.suggested, backend.forced.opus, backend.launches], ["work", "claude-sonnet-5.5", 1, 1]);
+  assert.deepEqual([backend.role, backend.suggested, backend.forced.opus, backend.launches], ["work", "claude-sonnet-5.6", 1, 1]);
   assert.deepEqual([scout.role, scout.suggested], ["read-only", "claude-haiku-5.5"]);
   assert.deepEqual([scout.native, scout.eco, backend.native], [1, 0, 0]);
   assert.ok(Math.abs(backend.saving - (0.75 - 0.2)) < 1e-9); // Opus 5: 0.50 + 0.25; Sonnet 5.5: 0.10 + 0.10

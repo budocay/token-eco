@@ -482,7 +482,7 @@ function renderSessions(s) {
       set(L.compaction.setting, "CLAUDE_CODE_AUTO_COMPACT_WINDOW=300k"))}
     ${lever(t("Subagent model"), `${t("{0} saved", usd(L.subagents.saving))}<br><small>${t("with {0}", esc(label(L.subagents.cheaperModel)))}</small>`,
       L.subagents.byModel.filter((x) => x.turnsCost >= 1).map((x) => `${esc(label(x.model))} ${usd(x.turnsCost)}`).join(" · ") || t("No subagent."),
-      set(L.subagents.setting, "CLAUDE_CODE_SUBAGENT_MODEL=claude-sonnet-5-5"))}
+      set(L.subagents.setting, "CLAUDE_CODE_SUBAGENT_MODEL=claude-sonnet-5-6"))}
     ${lever(t("Cache expired during long commands"), `${usd(L.rebuilds.cost)}<br><small>${t("{0} rewrites", nf.format(L.rebuilds.count))}${L.rebuilds.overHour ? ` · ${t("{0} after > 1 h", nf.format(L.rebuilds.overHour.count))}` : ""}</small>`,
       t("Context rewritten after >5 min without a reply (tests, builds). A 1-hour cache avoids most of it, but its writes cost 2× input instead of 1.25×."),
       set(L.rebuilds.setting, "CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL=1h"))}
